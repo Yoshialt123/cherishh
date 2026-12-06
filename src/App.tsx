@@ -63,7 +63,6 @@ export default function App() {
   const songEngineRef = useRef<AdaptiveSongEngine | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const openTimerRef = useRef<number | null>(null);
-  const aiErrorNotifiedRef = useRef(false);
 
   const showToast = useCallback((message: string) => {
     setToastMessage(message);
@@ -147,18 +146,9 @@ export default function App() {
           if (controller.signal.aborted) return;
           songEngineRef.current?.applyProfile(profile);
           setMusicMoodLabel(profile.moodLabel);
-          aiErrorNotifiedRef.current = false;
         })
-        .catch((err) => {
-          if (controller.signal.aborted) return;
-          if (!aiErrorNotifiedRef.current) {
-            aiErrorNotifiedRef.current = true;
-            const msg =
-              err instanceof Error
-                ? err.message
-                : 'Could not adjust song mood with AI.';
-            showToast(msg);
-          }
+        .catch(() => {
+          // Stay silent if Gemini quota is reached or unavailable.
         });
     }, 220);
 
@@ -166,7 +156,7 @@ export default function App() {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [openedView, lightingMood, breezeOn, interactionContext, showToast]);
+  }, [openedView, lightingMood, breezeOn, interactionContext]);
 
   const navigate = useCallback(
     (nextRoute: GardenRoute) => {
