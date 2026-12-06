@@ -8,6 +8,7 @@ const SPA_HTML_ALIASES = new Set([
   '/little-notes.html',
   '/sticky-notes.html',
   '/daily-notes.html',
+  '/cherish-tree.html',
   '/admin.html',
 ]);
 
