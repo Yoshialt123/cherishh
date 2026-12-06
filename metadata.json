@@ -1,0 +1,6 @@
+{
+  "name": "For Cherish",
+  "description": "An interactive 3D blue tulip bouquet with realistic studio lighting, envelope reveal, and daily words for Cherish.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
