@@ -41,6 +41,31 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+function extractGeminiError(err: unknown, fallback: string): {
+  status: number;
+  message: string;
+} {
+  const raw = err instanceof Error ? err.message : fallback;
+  if (/RESOURCE_EXHAUSTED|quota|429/i.test(raw)) {
+    return {
+      status: 429,
+      message:
+        'Gemini daily free-tier limit reached. You can switch to a billing-enabled key in Settings > Secrets.',
+    };
+  }
+  if (/API_KEY_INVALID|PERMISSION_DENIED|not configured/i.test(raw)) {
+    return {
+      status: 400,
+      message:
+        'Please check your GEMINI_API_KEY in the Settings > Secrets panel.',
+    };
+  }
+  return {
+    status: 500,
+    message: raw.length > 180 ? fallback : raw,
+  };
+}
+
 function createGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -192,10 +217,85 @@ Keep moodLabel to 2-4 plain words and reason to 1 concise warm sentence.`,
 
       res.json({ profile, cached: false });
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Unable to tune song with Gemini.';
+      const { status, message } = extractGeminiError(
+        err,
+        'Unable to tune song with Gemini.'
+      );
       console.error('[api/ai/music-profile]', message);
-      res.status(500).json({ error: message });
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post('/api/ai/flower-whisper', async (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        flowerName?: string;
+        baseNote?: string;
+        previousText?: string;
+        lightingMood?: string;
+        isOpen?: boolean;
+      };
+      const flowerName = String(body.flowerName || 'Blue Tulip').slice(0, 80);
+      const baseNote = String(body.baseNote || '').trim().slice(0, 240);
+      const previousText = String(body.previousText || '').trim().slice(0, 240);
+      const lightingMood = String(body.lightingMood || 'morning').slice(0, 30);
+      const isOpen = body.isOpen !== false;
+
+      if (!baseNote) {
+        res.status(400).json({ error: 'baseNote is required.' });
+        return;
+      }
+
+      const ai = createGeminiClient();
+
+      const prompt = [
+        `Flower: ${flowerName}`,
+        `State: ${isOpen ? 'blooming open' : 'gently resting'}`,
+        `Lighting mood: ${lightingMood}`,
+        `Core meaning to preserve faithfully: "${baseNote}"`,
+        previousText
+          ? `Previously shown wording (choose different words while keeping the exact same meaning): "${previousText}"`
+          : null,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          systemInstruction:
+            'Rephrase the short romantic flower note into fresh, natural, heartfelt English words while keeping the exact same emotional meaning and affection for Cherish. Keep it 1 short sentence (10 to 20 words), warm and personal, optionally ending with ♡ or ✿. Avoid clichés or robotic AI phrasing.',
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              note: {
+                type: Type.STRING,
+                description:
+                  'A freshly worded 1-sentence note preserving the exact meaning of baseNote.',
+              },
+            },
+            required: ['note'],
+          },
+        },
+      });
+
+      const rawText = (response.text || '').trim();
+      if (!rawText) {
+        throw new Error('Gemini returned an empty flower note.');
+      }
+      const parsed = JSON.parse(rawText) as { note?: string };
+      const note = String(parsed.note || baseNote).trim().slice(0, 180);
+      res.json({ note });
+    } catch (err) {
+      const { status, message } = extractGeminiError(
+        err,
+        'Unable to rephrase flower note.'
+      );
+      console.error('[api/ai/flower-whisper]', message);
+      res.status(status).json({ error: message });
     }
   });
 
