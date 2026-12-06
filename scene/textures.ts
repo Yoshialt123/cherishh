@@ -1,0 +1,432 @@
+import * as THREE from 'three';
+
+export type BluePetalVariant = 'sapphire' | 'cerulean' | 'powder';
+
+export interface ProceduralTextureSet {
+  petalMaps: Record<BluePetalVariant, THREE.CanvasTexture>;
+  petalBumpMap: THREE.CanvasTexture;
+  petalRoughnessMap: THREE.CanvasTexture;
+  leafMap: THREE.CanvasTexture;
+  leafBumpMap: THREE.CanvasTexture;
+  paperMap: THREE.CanvasTexture;
+  paperBumpMap: THREE.CanvasTexture;
+  ribbonMap: THREE.CanvasTexture;
+  contactShadowMap: THREE.CanvasTexture;
+  glowSpriteMap: THREE.CanvasTexture;
+  dispose: () => void;
+}
+
+const PETAL_PALETTES: Record<
+  BluePetalVariant,
+  { base: string; mid: string; tip: string; edge: string; vein: string }
+> = {
+  sapphire: {
+    base: '#eef4ff',
+    mid: '#3b73c9',
+    tip: '#1e488f',
+    edge: '#8cbef8',
+    vein: 'rgba(18, 42, 94, 0.22)',
+  },
+  cerulean: {
+    base: '#f2f7ff',
+    mid: '#5a97e6',
+    tip: '#2b67b8',
+    edge: '#b4d8ff',
+    vein: 'rgba(30, 74, 145, 0.19)',
+  },
+  powder: {
+    base: '#f7faff',
+    mid: '#87b8f2',
+    tip: '#5287cf',
+    edge: '#d6e9ff',
+    vein: 'rgba(54, 96, 165, 0.16)',
+  },
+};
+
+function createCanvas(width: number, height: number): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
+}
+
+function finalizeColorTexture(
+  canvas: HTMLCanvasElement,
+  anisotropy: number
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = anisotropy;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function finalizeDataTexture(
+  canvas: HTMLCanvasElement,
+  anisotropy: number,
+  repeat = false
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.anisotropy = anisotropy;
+  tex.wrapS = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+  tex.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createPetalAlbedo(
+  variant: BluePetalVariant,
+  anisotropy: number
+): THREE.CanvasTexture {
+  const w = 512;
+  const h = 512;
+  const canvas = createCanvas(w, h);
+  const ctx = canvas.getContext('2d')!;
+  const pal = PETAL_PALETTES[variant];
+
+  // Vertical botanical gradient: creamy base -> rich sapphire body -> luminous edge
+  const grad = ctx.createLinearGradient(0, h, 0, 0);
+  grad.addColorStop(0.0, pal.base);
+  grad.addColorStop(0.14, pal.mid);
+  grad.addColorStop(0.72, pal.tip);
+  grad.addColorStop(0.94, pal.mid);
+  grad.addColorStop(1.0, pal.edge);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Soft edge rim glow
+  const sideGrad = ctx.createLinearGradient(0, 0, w, 0);
+  sideGrad.addColorStop(0.0, 'rgba(220, 238, 255, 0.35)');
+  sideGrad.addColorStop(0.18, 'rgba(255, 255, 255, 0)');
+  sideGrad.addColorStop(0.82, 'rgba(255, 255, 255, 0)');
+  sideGrad.addColorStop(1.0, 'rgba(220, 238, 255, 0.35)');
+  ctx.fillStyle = sideGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Longitudinal petal veins radiating upward from base
+  ctx.lineCap = 'round';
+  for (let i = -14; i <= 14; i++) {
+    const t = i / 14;
+    const baseX = w * 0.5 + t * w * 0.16;
+    const midX = w * 0.5 + t * w * 0.44;
+    const tipX = w * 0.5 + t * w * 0.32;
+
+    ctx.strokeStyle = i % 2 === 0 ? pal.vein : 'rgba(235, 245, 255, 0.16)';
+    ctx.lineWidth = i === 0 ? 2.4 : 1.3;
+    ctx.beginPath();
+    ctx.moveTo(baseX, h * 0.98);
+    ctx.bezierCurveTo(
+      midX,
+      h * 0.65,
+      midX * 0.98 + w * 0.01,
+      h * 0.28,
+      tipX,
+      h * 0.03
+    );
+    ctx.stroke();
+  }
+
+  // Subtle botanical speckle near throat
+  for (let i = 0; i < 160; i++) {
+    const px = w * (0.2 + Math.random() * 0.6);
+    const py = h * (0.72 + Math.random() * 0.24);
+    const r = 0.8 + Math.random() * 1.8;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.beginPath();
+    ctx.arc(px, py, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  return finalizeColorTexture(canvas, anisotropy);
+}
+
+function createPetalBump(anisotropy: number): THREE.CanvasTexture {
+  const w = 512;
+  const h = 512;
+  const canvas = createCanvas(w, h);
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, w, h);
+
+  // Fine velvety longitudinal ridges
+  for (let i = -22; i <= 22; i++) {
+    const t = i / 22;
+    const baseX = w * 0.5 + t * w * 0.18;
+    const midX = w * 0.5 + t * w * 0.46;
+    const tipX = w * 0.5 + t * w * 0.35;
+
+    ctx.strokeStyle = i % 2 === 0 ? 'rgba(210, 210, 210, 0.36)' : 'rgba(65, 65, 65, 0.28)';
+    ctx.lineWidth = i === 0 ? 3.5 : 2.0;
+    ctx.beginPath();
+    ctx.moveTo(baseX, h);
+    ctx.bezierCurveTo(midX, h * 0.65, midX, h * 0.3, tipX, 0);
+    ctx.stroke();
+  }
+
+  return finalizeDataTexture(canvas, anisotropy);
+}
+
+function createPetalRoughness(anisotropy: number): THREE.CanvasTexture {
+  const w = 256;
+  const h = 256;
+  const canvas = createCanvas(w, h);
+  const ctx = canvas.getContext('2d')!;
+
+  // Smooth waxy sheen near upper edge, velvety mid-body
+  const grad = ctx.createLinearGradient(0, h, 0, 0);
+  grad.addColorStop(0.0, '#787878');
+  grad.addColorStop(0.5, '#5a5a5a');
+  grad.addColorStop(1.0, '#444444');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  return finalizeDataTexture(canvas, anisotropy);
+}
+
+function createLeafAlbedo(anisotropy: number): THREE.CanvasTexture {
+  const w = 256;
+  const h = 512;
+  const canvas = createCanvas(w, h);
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, h, 0, 0);
+  grad.addColorStop(0.0, '#3e6b54');
+  grad.addColorStop(0.45, '#578b6e');
+  grad.addColorStop(0.88, '#71a385');
+  grad.addColorStop(1.0, '#85b396');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Central midrib & parallel veins
+  ctx.strokeStyle = 'rgba(212, 236, 216, 0.35)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.5, h);
+  ctx.lineTo(w * 0.5, 0);
+  ctx.stroke();
+
+  ctx.lineWidth = 1.2;
+  for (let i = -8; i <= 8; i++) {
+    if (i === 0) continue;
+    const x = w * 0.5 + (i / 8) * (w * 0.42);
+    ctx.strokeStyle = 'rgba(42, 78, 59, 0.25)';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.5 + (i / 8) * 14, h);
+    ctx.quadraticCurveTo(x, h * 0.5, w * 0.5 + (i / 8) * 18, 0);
+    ctx.stroke();
+  }
+
+  return finalizeColorTexture(canvas, anisotropy);
+}
+
+function createLeafBump(anisotropy: number): THREE.CanvasTexture {
+  const w = 256;
+  const h = 512;
+  const canvas = createCanvas(w, h);
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.strokeStyle = '#c8c8c8';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.5, h);
+  ctx.lineTo(w * 0.5, 0);
+  ctx.stroke();
+
+  for (let i = -10; i <= 10; i++) {
+    if (i === 0) continue;
+    const x = w * 0.5 + (i / 10) * (w * 0.45);
+    ctx.strokeStyle = 'rgba(170, 170, 170, 0.4)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.5, h);
+    ctx.quadraticCurveTo(x, h * 0.5, w * 0.5, 0);
+    ctx.stroke();
+  }
+
+  return finalizeDataTexture(canvas, anisotropy);
+}
+
+function createPaperTextures(anisotropy: number): {
+  map: THREE.CanvasTexture;
+  bump: THREE.CanvasTexture;
+} {
+  const w = 512;
+  const h = 512;
+  const albedoCanvas = createCanvas(w, h);
+  const aCtx = albedoCanvas.getContext('2d')!;
+  const bumpCanvas = createCanvas(w, h);
+  const bCtx = bumpCanvas.getContext('2d')!;
+
+  // Soft pearl-ivory & subtle rose-tinted florist cotton paper
+  const grad = aCtx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0.0, '#fffafc');
+  grad.addColorStop(0.55, '#f9eef3');
+  grad.addColorStop(1.0, '#f2dfea');
+  aCtx.fillStyle = grad;
+  aCtx.fillRect(0, 0, w, h);
+
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, w, h);
+
+  // Subtle woven linen paper cross-hatch
+  aCtx.strokeStyle = 'rgba(220, 195, 210, 0.16)';
+  bCtx.strokeStyle = 'rgba(158, 158, 158, 0.25)';
+  aCtx.lineWidth = 1;
+  bCtx.lineWidth = 1;
+
+  for (let y = 0; y < h; y += 6) {
+    aCtx.beginPath();
+    aCtx.moveTo(0, y);
+    aCtx.lineTo(w, y);
+    aCtx.stroke();
+
+    bCtx.beginPath();
+    bCtx.moveTo(0, y);
+    bCtx.lineTo(w, y);
+    bCtx.stroke();
+  }
+
+  for (let x = 0; x < w; x += 6) {
+    aCtx.beginPath();
+    aCtx.moveTo(x, 0);
+    aCtx.lineTo(x, h);
+    aCtx.stroke();
+
+    bCtx.beginPath();
+    bCtx.moveTo(x, 0);
+    bCtx.lineTo(x, h);
+    bCtx.stroke();
+  }
+
+  // Organic paper fibers
+  for (let i = 0; i < 420; i++) {
+    const x = Math.random() * w;
+    const y = Math.random() * h;
+    const len = 4 + Math.random() * 12;
+    const angle = Math.random() * Math.PI * 2;
+    aCtx.strokeStyle =
+      i % 2 === 0 ? 'rgba(255, 255, 255, 0.35)' : 'rgba(216, 188, 204, 0.2)';
+    aCtx.beginPath();
+    aCtx.moveTo(x, y);
+    aCtx.lineTo(x + Math.cos(angle) * len, y + Math.sin(angle) * len);
+    aCtx.stroke();
+  }
+
+  return {
+    map: finalizeColorTexture(albedoCanvas, anisotropy),
+    bump: finalizeDataTexture(bumpCanvas, anisotropy, true),
+  };
+}
+
+function createRibbonAlbedo(anisotropy: number): THREE.CanvasTexture {
+  const w = 256;
+  const h = 256;
+  const canvas = createCanvas(w, h);
+  const ctx = canvas.getContext('2d')!;
+
+  // Lustrous dusty-sapphire / slate-periwinkle satin ribbon with subtle woven sheen
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0.0, '#cfe1fb');
+  grad.addColorStop(0.22, '#7da7df');
+  grad.addColorStop(0.5, '#5987c9');
+  grad.addColorStop(0.78, '#7da7df');
+  grad.addColorStop(1.0, '#cfe1fb');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.lineWidth = 1;
+  for (let x = 0; x < w; x += 3) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, h);
+    ctx.stroke();
+  }
+
+  return finalizeColorTexture(canvas, anisotropy);
+}
+
+function createContactShadow(): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = createCanvas(size, size);
+  const ctx = canvas.getContext('2d')!;
+  const half = size / 2;
+
+  const grad = ctx.createRadialGradient(half, half, 12, half, half, half);
+  grad.addColorStop(0.0, 'rgba(30, 44, 72, 0.42)');
+  grad.addColorStop(0.38, 'rgba(42, 58, 88, 0.22)');
+  grad.addColorStop(0.72, 'rgba(65, 82, 114, 0.06)');
+  grad.addColorStop(1.0, 'rgba(65, 82, 114, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  return finalizeColorTexture(canvas, 1);
+}
+
+function createGlowSprite(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = createCanvas(size, size);
+  const ctx = canvas.getContext('2d')!;
+  const half = size / 2;
+
+  const grad = ctx.createRadialGradient(half, half, 2, half, half, half);
+  grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  grad.addColorStop(0.28, 'rgba(218, 236, 255, 0.65)');
+  grad.addColorStop(0.65, 'rgba(165, 206, 255, 0.16)');
+  grad.addColorStop(1.0, 'rgba(165, 206, 255, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  return finalizeColorTexture(canvas, 1);
+}
+
+export function createProceduralTextures(
+  renderer: THREE.WebGLRenderer
+): ProceduralTextureSet {
+  const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 1);
+
+  const petalMaps: Record<BluePetalVariant, THREE.CanvasTexture> = {
+    sapphire: createPetalAlbedo('sapphire', anisotropy),
+    cerulean: createPetalAlbedo('cerulean', anisotropy),
+    powder: createPetalAlbedo('powder', anisotropy),
+  };
+  const petalBumpMap = createPetalBump(anisotropy);
+  const petalRoughnessMap = createPetalRoughness(anisotropy);
+  const leafMap = createLeafAlbedo(anisotropy);
+  const leafBumpMap = createLeafBump(anisotropy);
+  const paper = createPaperTextures(anisotropy);
+  const ribbonMap = createRibbonAlbedo(anisotropy);
+  const contactShadowMap = createContactShadow();
+  const glowSpriteMap = createGlowSprite();
+
+  return {
+    petalMaps,
+    petalBumpMap,
+    petalRoughnessMap,
+    leafMap,
+    leafBumpMap,
+    paperMap: paper.map,
+    paperBumpMap: paper.bump,
+    ribbonMap,
+    contactShadowMap,
+    glowSpriteMap,
+    dispose: () => {
+      Object.values(petalMaps).forEach((t) => t.dispose());
+      petalBumpMap.dispose();
+      petalRoughnessMap.dispose();
+      leafMap.dispose();
+      leafBumpMap.dispose();
+      paper.map.dispose();
+      paper.bump.dispose();
+      ribbonMap.dispose();
+      contactShadowMap.dispose();
+      glowSpriteMap.dispose();
+    },
+  };
+}
