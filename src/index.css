@@ -1,0 +1,87 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --canvas-bg: #f6f8fc;
+    --surface-ivory: #fffcfd;
+    --ink-primary: #273449;
+    --ink-muted: #5b6b82;
+    --accent-sapphire: #2d62a8;
+    --accent-rose: #b86c8c;
+    --hairline: rgba(45, 98, 168, 0.14);
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    overflow-x: hidden;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    color: var(--ink-primary);
+    background:
+      radial-gradient(circle at 18% 16%, rgba(196, 220, 255, 0.55) 0%, transparent 45%),
+      radial-gradient(circle at 82% 24%, rgba(248, 220, 232, 0.45) 0%, transparent 48%),
+      linear-gradient(150deg, #f7faff 0%, #f1f5fc 55%, #fbf5f8 100%);
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.font-display {
+  font-family: 'DM Serif Display', Georgia, serif;
+}
+
+.font-hand {
+  font-family: 'Kalam', cursive;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+/* Envelope 3D Reveal */
+.envelope-scene {
+  perspective: 1100px;
+}
+
+.envelope-flap {
+  transform-origin: top center;
+  transition: transform 0.8s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.envelope-card.is-open .envelope-flap {
+  transform: rotateX(180deg);
+  z-index: 1;
+}
+
+.envelope-letter {
+  transition: transform 0.95s cubic-bezier(0.22, 1, 0.36, 1) 0.12s;
+}
+
+.envelope-card.is-open .envelope-letter {
+  transform: translateY(-112px);
+}
+
+@keyframes gentle-float {
+  0%, 100% {
+    transform: translateY(0px) rotate(-4deg);
+  }
+  50% {
+    transform: translateY(-10px) rotate(4deg);
+  }
+}
+
+.decor-float {
+  animation: gentle-float 5.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .decor-float,
+  .envelope-flap,
+  .envelope-letter {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+}
