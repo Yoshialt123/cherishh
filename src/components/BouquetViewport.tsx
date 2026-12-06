@@ -74,7 +74,6 @@ export const BouquetViewport: React.FC<BouquetViewportProps> = ({
 
   const whisperAbortRef = useRef<AbortController | null>(null);
   const lastWhisperByTulipRef = useRef<Record<number, string>>({});
-  const whisperErrorNotifiedRef = useRef(false);
 
   useEffect(() => {
     const mount = canvasMountRef.current;
@@ -115,16 +114,13 @@ export const BouquetViewport: React.FC<BouquetViewportProps> = ({
               error?: string;
             };
             if (!res.ok || !data.note) {
-              throw new Error(
-                data.error || `Could not refresh flower wording (${res.status})`
-              );
+              return;
             }
             if (abortController.signal.aborted) return;
 
             const freshNote = data.note.trim();
             if (!freshNote) return;
 
-            whisperErrorNotifiedRef.current = false;
             lastWhisperByTulipRef.current[tulipId] = freshNote;
             setActiveFlowerNote((prev) =>
               prev && prev.tulipId === tulipId
@@ -135,16 +131,8 @@ export const BouquetViewport: React.FC<BouquetViewportProps> = ({
               flowerOpenRef.current?.(name, freshNote);
             }
           })
-          .catch((err) => {
-            if (abortController.signal.aborted) return;
-            if (!whisperErrorNotifiedRef.current) {
-              whisperErrorNotifiedRef.current = true;
-              const msg =
-                err instanceof Error
-                  ? err.message
-                  : 'Unable to rephrase flower note.';
-              notifyRef.current(msg);
-            }
+          .catch(() => {
+            // Stay silent when offline or quota is reached; keep the petal's base note visible.
           });
       },
       onPaperTouch: (touched) => {
