@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Menu, Music, Pause } from 'lucide-react';
 import { EnvelopeIntro } from './components/EnvelopeIntro';
 import { BouquetViewport } from './components/BouquetViewport';
@@ -6,15 +6,23 @@ import { DailyWordCard } from './components/DailyWordCard';
 import { SideMenu } from './components/SideMenu';
 import { LittleNotesPage } from './components/LittleNotesPage';
 import { DailyWordsBoard } from './components/DailyWordsBoard';
+import { CherishTreePage } from './components/CherishTreePage';
 import { AdminConsole, GardenRoute } from './components/AdminConsole';
 import { DailyWordEntry, fetchLatestDailyWord } from './services/dailyWord';
 import {
   DailyNoteRow,
   fetchPublishedDailyNotesBatch,
+  StickyNoteRow,
   supabase,
+  TreePhotoRow,
 } from './services/gardenApi';
-
-const CHIME_NOTES = [523.25, 659.25, 783.99, 659.25, 587.33, 698.46];
+import {
+  AdaptiveSongEngine,
+  GardenLightingMood,
+  MusicInteractionContext,
+  OpenedGardenView,
+  requestAiMusicProfile,
+} from './audio/adaptiveSongEngine';
 
 function resolveRoute(pathname: string): GardenRoute {
   const normalized = pathname.toLowerCase();
@@ -25,6 +33,7 @@ function resolveRoute(pathname: string): GardenRoute {
   ) {
     return '/sticky-notes';
   }
+  if (normalized.includes('cherish-tree')) return '/cherish-tree';
   if (normalized.includes('admin')) return '/admin';
   return '/';
 }
@@ -36,17 +45,25 @@ export default function App() {
   const [hasOpened, setHasOpened] = useState(false);
   const [isOpening, setIsOpening] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+
+  // Adaptive AI Song state ("wave to earth - love.")
   const [musicPlaying, setMusicPlaying] = useState(false);
+  const [lightingMood, setLightingMood] =
+    useState<GardenLightingMood>('morning');
+  const [breezeOn, setBreezeOn] = useState(true);
+  const [interactionContext, setInteractionContext] =
+    useState<MusicInteractionContext>({ kind: 'view' });
+  const [musicMoodLabel, setMusicMoodLabel] = useState<string | null>(null);
+
   const [dailyWord, setDailyWord] = useState<DailyWordEntry | null>(null);
   const [dailyNotesList, setDailyNotesList] = useState<DailyNoteRow[]>([]);
   const [dailyNotesLoading, setDailyNotesLoading] = useState(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const musicTimerRef = useRef<number | null>(null);
-  const noteIdxRef = useRef(0);
+  const songEngineRef = useRef<AdaptiveSongEngine | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const openTimerRef = useRef<number | null>(null);
+  const aiErrorNotifiedRef = useRef(false);
 
   const showToast = useCallback((message: string) => {
     setToastMessage(message);
@@ -87,11 +104,69 @@ export default function App() {
   useEffect(() => {
     const onPopState = () => {
       setRoute(resolveRoute(window.location.pathname));
+      setInteractionContext({ kind: 'view' });
       setMenuOpen(false);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
+
+  // Initialize & dispose Web Audio DSP song engine
+  useEffect(() => {
+    const engine = new AdaptiveSongEngine();
+    songEngineRef.current = engine;
+    return () => {
+      engine.dispose();
+      songEngineRef.current = null;
+    };
+  }, []);
+
+  // Determine the current opened view for Gemini acoustic direction
+  const openedView = useMemo<OpenedGardenView>(() => {
+    if (route === '/little-notes') return 'little-notes';
+    if (route === '/sticky-notes') return 'sticky-notes';
+    if (route === '/cherish-tree') return 'cherish-tree';
+    if (route === '/admin') return 'admin';
+    return hasOpened ? 'bouquet' : 'envelope';
+  }, [route, hasOpened]);
+
+  // Adjust wave to earth - love. via Gemini AI whenever opened content or mood changes
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      requestAiMusicProfile(
+        {
+          openedView,
+          lightingMood,
+          breezeOn,
+          interaction: interactionContext,
+        },
+        controller.signal
+      )
+        .then(({ profile }) => {
+          if (controller.signal.aborted) return;
+          songEngineRef.current?.applyProfile(profile);
+          setMusicMoodLabel(profile.moodLabel);
+          aiErrorNotifiedRef.current = false;
+        })
+        .catch((err) => {
+          if (controller.signal.aborted) return;
+          if (!aiErrorNotifiedRef.current) {
+            aiErrorNotifiedRef.current = true;
+            const msg =
+              err instanceof Error
+                ? err.message
+                : 'Could not adjust song mood with AI.';
+            showToast(msg);
+          }
+        });
+    }, 220);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [openedView, lightingMood, breezeOn, interactionContext, showToast]);
 
   const navigate = useCallback(
     (nextRoute: GardenRoute) => {
@@ -103,6 +178,7 @@ export default function App() {
         setIsOpening(false);
         refreshDailyNotes();
       }
+      setInteractionContext({ kind: 'view' });
       setRoute(nextRoute);
       setMenuOpen(false);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -110,73 +186,45 @@ export default function App() {
     [route, refreshDailyNotes]
   );
 
-  const playChime = useCallback(() => {
-    const ctx = audioCtxRef.current;
-    if (!ctx) return;
-
-    const freq = CHIME_NOTES[noteIdxRef.current % CHIME_NOTES.length];
-    noteIdxRef.current += 1;
-
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.value = freq;
-
-    const now = ctx.currentTime;
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.045, now + 0.08);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.1);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(now + 1.15);
-  }, []);
-
-  const toggleMusic = async () => {
-    if (!audioCtxRef.current) {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext })
-          .webkitAudioContext;
-      if (!AudioCtx) {
-        showToast('Your browser does not support audio playback. ♡');
-        return;
-      }
-      audioCtxRef.current = new AudioCtx();
-    }
-
-    if (audioCtxRef.current.state === 'suspended') {
-      await audioCtxRef.current.resume();
-    }
+  const toggleMusic = useCallback(async () => {
+    const engine = songEngineRef.current;
+    if (!engine) return;
 
     if (musicPlaying) {
-      if (musicTimerRef.current) {
-        window.clearInterval(musicTimerRef.current);
-        musicTimerRef.current = null;
-      }
+      engine.pause();
       setMusicPlaying(false);
     } else {
-      setMusicPlaying(true);
-      playChime();
-      musicTimerRef.current = window.setInterval(playChime, 1300);
+      try {
+        await engine.play();
+        setMusicPlaying(true);
+      } catch {
+        showToast('Tap anywhere first to start wave to earth - love. ♡');
+      }
     }
-  };
+  }, [musicPlaying, showToast]);
 
   useEffect(() => {
     return () => {
-      if (musicTimerRef.current) window.clearInterval(musicTimerRef.current);
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       if (openTimerRef.current) window.clearTimeout(openTimerRef.current);
-      if (audioCtxRef.current) {
-        audioCtxRef.current.close().catch(() => {});
-      }
     };
   }, []);
 
   const handleOpenEnvelope = () => {
     if (isOpening || hasOpened) return;
     setIsOpening(true);
+    setInteractionContext({
+      kind: 'envelope-open',
+      title: 'For Cherish Envelope',
+    });
+
+    if (!musicPlaying && songEngineRef.current) {
+      songEngineRef.current
+        .play()
+        .then(() => setMusicPlaying(true))
+        .catch(() => {});
+    }
+
     openTimerRef.current = window.setTimeout(() => {
       setHasOpened(true);
       setIsOpening(false);
@@ -188,22 +236,115 @@ export default function App() {
     setMenuOpen(false);
     setHasOpened(false);
     setIsOpening(false);
+    setInteractionContext({ kind: 'view' });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleComingSoon = (name: string) => {
-    setMenuOpen(false);
-    showToast(`${name} is coming soon! ♡`);
-  };
+  const handleFlowerOpen = useCallback((name: string, note: string) => {
+    setInteractionContext({
+      kind: 'flower',
+      title: name,
+      snippet: note,
+    });
+  }, []);
+
+  const handlePaperToggle = useCallback((opened: boolean) => {
+    setInteractionContext({
+      kind: 'paper',
+      title: opened ? 'Opened Wrapping Folds' : 'Closed Wrapping Folds',
+    });
+  }, []);
+
+  const handleLittleNoteOpen = useCallback((note: StickyNoteRow | null) => {
+    setInteractionContext((prev) => {
+      if (!note) {
+        return prev.kind === 'note' ? { kind: 'view' } : prev;
+      }
+      return {
+        kind: 'note',
+        title: note.title || 'Little Note',
+        snippet: (note.content || '').slice(0, 180),
+      };
+    });
+  }, []);
+
+  const handleDailyWordOpen = useCallback((note: DailyNoteRow | null) => {
+    setInteractionContext((prev) => {
+      if (!note) {
+        return prev.kind === 'daily-word' ? { kind: 'view' } : prev;
+      }
+      return {
+        kind: 'daily-word',
+        title: note.title || 'Daily Word',
+        snippet: (note.content || '').slice(0, 180),
+        detail: note.note_date || undefined,
+      };
+    });
+  }, []);
+
+  const handleTreeSectionOpen = useCallback(
+    (sectionName: string, count: number) => {
+      setInteractionContext({
+        kind: 'tree-section',
+        title: sectionName,
+        detail: `${count} photos`,
+      });
+    },
+    []
+  );
+
+  const handleTreePhotoOpen = useCallback((photo: TreePhotoRow | null) => {
+    setInteractionContext((prev) => {
+      if (!photo) {
+        return prev.kind === 'tree-photo' ? { kind: 'view' } : prev;
+      }
+      return {
+        kind: 'tree-photo',
+        title: photo.title || 'Cherished Moment',
+        snippet: (photo.caption || '').slice(0, 180),
+        detail: photo.section_name,
+      };
+    });
+  }, []);
+
+  const musicTooltip = musicMoodLabel
+    ? `wave to earth - love. · ${musicMoodLabel}`
+    : 'wave to earth - love.';
 
   return (
     <div className="relative min-h-screen w-full overflow-x-hidden">
       {route === '/little-notes' && (
-        <LittleNotesPage onBack={() => navigate('/')} onNotify={showToast} />
+        <LittleNotesPage
+          onBack={() => navigate('/')}
+          onNotify={showToast}
+          musicPlaying={musicPlaying}
+          onToggleMusic={toggleMusic}
+          onNoteOpen={handleLittleNoteOpen}
+        />
       )}
 
       {route === '/sticky-notes' && (
-        <DailyWordsBoard onBack={() => navigate('/')} onNotify={showToast} />
+        <DailyWordsBoard
+          onBack={() => navigate('/')}
+          onNotify={showToast}
+          musicPlaying={musicPlaying}
+          onToggleMusic={toggleMusic}
+          onDailyWordOpen={handleDailyWordOpen}
+        />
+      )}
+
+      {route === '/cherish-tree' && (
+        <CherishTreePage
+          onBack={() => navigate('/')}
+          onOpenAdmin={() => navigate('/admin')}
+          onNotify={showToast}
+          musicPlaying={musicPlaying}
+          onToggleMusic={toggleMusic}
+          onMoodChange={setLightingMood}
+          onBreezeChange={setBreezeOn}
+          onSectionOpen={handleTreeSectionOpen}
+          onPhotoOpen={handleTreePhotoOpen}
+        />
       )}
 
       {route === '/admin' && (
@@ -242,6 +383,34 @@ export default function App() {
             </div>
           )}
 
+          {/* Top-right Music toggle while Envelope is closed */}
+          {!hasOpened && (
+            <div className="fixed right-4 top-4 z-30 sm:right-6 sm:top-5">
+              <button
+                type="button"
+                onClick={toggleMusic}
+                title={musicTooltip}
+                aria-label={
+                  musicPlaying
+                    ? 'Pause wave to earth - love.'
+                    : 'Play wave to earth - love.'
+                }
+                aria-pressed={musicPlaying}
+                className={`grid h-11 w-11 place-items-center rounded-full border shadow-md transition-transform duration-200 hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-[#3b73c9] ${
+                  musicPlaying
+                    ? 'border-[#9ec1f3] bg-[#eaf3ff] text-[#245294]'
+                    : 'border-[#dce6f5] bg-white/95 text-[#2f64ad]'
+                }`}
+              >
+                {musicPlaying ? (
+                  <Pause className="h-4 w-4" />
+                ) : (
+                  <Music className="h-4 w-4" />
+                )}
+              </button>
+            </div>
+          )}
+
           {/* Envelope Intro */}
           {!hasOpened && (
             <EnvelopeIntro isOpening={isOpening} onOpen={handleOpenEnvelope} />
@@ -255,7 +424,12 @@ export default function App() {
                 <button
                   type="button"
                   onClick={toggleMusic}
-                  aria-label={musicPlaying ? 'Pause music' : 'Play music'}
+                  title={musicTooltip}
+                  aria-label={
+                    musicPlaying
+                      ? 'Pause wave to earth - love.'
+                      : 'Play wave to earth - love.'
+                  }
                   aria-pressed={musicPlaying}
                   className={`grid h-11 w-11 place-items-center rounded-full border shadow-md transition-transform duration-200 hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-[#3b73c9] ${
                     musicPlaying
@@ -280,7 +454,14 @@ export default function App() {
                 </button>
               </div>
 
-              <BouquetViewport isVisible={hasOpened} onNotify={showToast} />
+              <BouquetViewport
+                isVisible={hasOpened}
+                onNotify={showToast}
+                onMoodChange={setLightingMood}
+                onBreezeChange={setBreezeOn}
+                onFlowerOpen={handleFlowerOpen}
+                onPaperToggle={handlePaperToggle}
+              />
 
               <DailyWordCard
                 entry={dailyWord}
@@ -302,7 +483,6 @@ export default function App() {
         currentRoute={route}
         onClose={() => setMenuOpen(false)}
         onNavigate={navigate}
-        onComingSoon={handleComingSoon}
       />
 
       {/* Toast Notification */}
