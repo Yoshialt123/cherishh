@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { buildBlueBouquet, BouquetBuildResult } from './bouquetGeometry';
 import { createProceduralTextures, ProceduralTextureSet } from './textures';
 
@@ -9,7 +8,12 @@ export type LightingMood = 'morning' | 'golden' | 'moonlight';
 export type CameraPreset = 'front' | 'crown' | 'closeup';
 
 export interface BouquetSceneCallbacks {
-  onFlowerSelect?: (name: string, note: string) => void;
+  onFlowerSelect?: (
+    name: string,
+    note: string,
+    isOpen: boolean,
+    tulipId: number
+  ) => void;
   onPaperTouch?: (touched: boolean) => void;
   onContextLost?: () => void;
   onContextRestored?: () => void;
@@ -141,8 +145,7 @@ export class BouquetSceneController {
   private hemiLight: THREE.HemisphereLight;
   private rimLight: THREE.DirectionalLight;
   private fillLight: THREE.PointLight;
-  private rectLeft: THREE.RectAreaLight | null = null;
-  private rectRight: THREE.RectAreaLight | null = null;
+  private sideWarmLight: THREE.DirectionalLight;
 
   private pedestalMat: THREE.MeshStandardMaterial;
   private pedestalGeo: THREE.CylinderGeometry;
@@ -157,6 +160,8 @@ export class BouquetSceneController {
 
   private raycaster = new THREE.Raycaster();
   private pointerDownPos = { x: 0, y: 0 };
+  private isPointerDown = false;
+  private lastHoverCheck = 0;
 
   private clock = new THREE.Clock();
   private frameId = 0;
@@ -192,7 +197,7 @@ export class BouquetSceneController {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = MOOD_CONFIGS.morning.exposure;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2)
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)
     );
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
@@ -221,7 +226,7 @@ export class BouquetSceneController {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.target.set(...CAMERA_PRESETS.front.target);
     this.controls.enableDamping = !this.isSoftwareGl;
-    this.controls.dampingFactor = 0.06;
+    this.controls.dampingFactor = 0.07;
     this.controls.enablePan = false;
     this.controls.minDistance = 2.6;
     this.controls.maxDistance = 10.5;
@@ -233,7 +238,7 @@ export class BouquetSceneController {
       this.isCameraTransitioning = false;
     });
 
-    // 4. Three-point studio lighting + GPU softboxes
+    // 4. Lightweight 4-light studio rig (zero expensive LTC RectAreaLight shaders)
     this.hemiLight = new THREE.HemisphereLight(
       initialMood.hemiSky,
       initialMood.hemiGround,
@@ -247,18 +252,17 @@ export class BouquetSceneController {
     );
     this.keyLight.position.set(...initialMood.keyPos);
     this.keyLight.castShadow = !this.isSoftwareGl;
-    this.keyLight.shadow.mapSize.width = 2048;
-    this.keyLight.shadow.mapSize.height = 2048;
+    this.keyLight.shadow.mapSize.width = 1024;
+    this.keyLight.shadow.mapSize.height = 1024;
     this.keyLight.shadow.camera.near = 1;
-    this.keyLight.shadow.camera.far = 20;
-    const d = 3.4;
+    this.keyLight.shadow.camera.far = 16;
+    const d = 2.7;
     this.keyLight.shadow.camera.left = -d;
     this.keyLight.shadow.camera.right = d;
     this.keyLight.shadow.camera.top = d;
     this.keyLight.shadow.camera.bottom = -d;
-    this.keyLight.shadow.bias = -0.0004;
+    this.keyLight.shadow.bias = -0.0005;
     this.keyLight.shadow.normalBias = 0.02;
-    this.keyLight.shadow.radius = 3.5;
     this.scene.add(this.keyLight);
 
     this.rimLight = new THREE.DirectionalLight(
@@ -268,6 +272,10 @@ export class BouquetSceneController {
     this.rimLight.position.set(-3.8, 5.5, -4.6);
     this.scene.add(this.rimLight);
 
+    this.sideWarmLight = new THREE.DirectionalLight(0xfff4ea, 0.72);
+    this.sideWarmLight.position.set(4.2, 3.6, 2.4);
+    this.scene.add(this.sideWarmLight);
+
     this.fillLight = new THREE.PointLight(
       initialMood.fillColor,
       initialMood.fillIntensity,
@@ -276,19 +284,6 @@ export class BouquetSceneController {
     );
     this.fillLight.position.set(-2.6, 2.8, 3.8);
     this.scene.add(this.fillLight);
-
-    if (!this.isSoftwareGl) {
-      RectAreaLightUniformsLib.init();
-      this.rectLeft = new THREE.RectAreaLight(0xeef6ff, 2.6, 3.2, 4.0);
-      this.rectLeft.position.set(-4.2, 3.6, 2.2);
-      this.rectLeft.lookAt(0, 2.4, 0);
-      this.scene.add(this.rectLeft);
-
-      this.rectRight = new THREE.RectAreaLight(0xfff4ea, 2.2, 3.2, 4.0);
-      this.rectRight.position.set(4.4, 3.8, 2.4);
-      this.rectRight.lookAt(0, 2.4, 0);
-      this.scene.add(this.rectRight);
-    }
 
     // 5. Procedural Textures & Bouquet Model
     this.textures = createProceduralTextures(this.renderer);
@@ -376,15 +371,34 @@ export class BouquetSceneController {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2)
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)
     );
   };
 
   private handlePointerDown = (e: PointerEvent) => {
+    this.isPointerDown = true;
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
   };
 
+  private handlePointerMove = (e: PointerEvent) => {
+    if (this.isPointerDown || this.isSoftwareGl) return;
+    const now = performance.now();
+    if (now - this.lastHoverCheck < 95) return;
+    this.lastHoverCheck = now;
+
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    _pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    _pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+    this.raycaster.setFromCamera(_pointer, this.camera);
+    const hitFlower =
+      this.raycaster.intersectObjects(this.bouquet.clickableFlowers, false)
+        .length > 0;
+    this.renderer.domElement.style.cursor = hitFlower ? 'pointer' : 'grab';
+  };
+
   private handlePointerUp = (e: PointerEvent) => {
+    this.isPointerDown = false;
     const dx = e.clientX - this.pointerDownPos.x;
     const dy = e.clientY - this.pointerDownPos.y;
     if (Math.hypot(dx, dy) > 8) return; // Was an orbit drag
@@ -403,8 +417,14 @@ export class BouquetSceneController {
       const tulipId = flowerHits[0].object.userData.tulipId as number;
       const tulip = this.bouquet.tulips[tulipId];
       if (tulip) {
-        tulip.bounceVelocity = 2.8;
-        this.callbacks.onFlowerSelect?.(tulip.name, tulip.note);
+        tulip.isOpen = !tulip.isOpen;
+        tulip.bounceVelocity = tulip.isOpen ? 4.4 : -2.6;
+        this.callbacks.onFlowerSelect?.(
+          tulip.name,
+          tulip.note,
+          tulip.isOpen,
+          tulip.id
+        );
         return;
       }
     }
@@ -434,6 +454,7 @@ export class BouquetSceneController {
     window.addEventListener('resize', this.handleResize);
     const canvas = this.renderer.domElement;
     canvas.addEventListener('pointerdown', this.handlePointerDown);
+    canvas.addEventListener('pointermove', this.handlePointerMove);
     canvas.addEventListener('pointerup', this.handlePointerUp);
     canvas.addEventListener('webglcontextlost', this.handleContextLost);
     canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
@@ -454,6 +475,12 @@ export class BouquetSceneController {
     this.bloomCurrent = 0.04;
     this.bloomTarget = 1;
     this.bloomStartTime = performance.now();
+    this.bouquet.tulips.forEach((tulip) => {
+      tulip.isOpen = false;
+      tulip.openProgress = 0;
+      tulip.bounceVelocity = 0;
+      tulip.bounceOffset = 0;
+    });
   }
 
   public togglePaperTouch(): boolean {
@@ -493,7 +520,7 @@ export class BouquetSceneController {
   private tick = () => {
     if (this.disposed) return;
 
-    const delta = Math.min(this.clock.getDelta(), 0.08);
+    const delta = Math.min(this.clock.getDelta(), 0.06);
     const elapsed = this.clock.getElapsedTime();
 
     // 1. Smoothly interpolate lighting mood
@@ -641,7 +668,7 @@ export class BouquetSceneController {
       }
     }
 
-    // 3. Bloom animation & botanical breeze + click bounce physics
+    // 3. Intro bloom, living idle motion, click open unfurl & spring bounce
     this.bloomCurrent = THREE.MathUtils.damp(
       this.bloomCurrent,
       this.bloomTarget,
@@ -650,45 +677,95 @@ export class BouquetSceneController {
     );
 
     const timeSinceBloom = (performance.now() - this.bloomStartTime) / 1000;
+    const idleScale = this.reducedMotion ? 0 : this.breezeEnabled ? 1 : 0.38;
 
-    this.bouquet.tulips.forEach((tulip, idx) => {
+    for (let idx = 0; idx < this.bouquet.tulips.length; idx++) {
+      const tulip = this.bouquet.tulips[idx];
       const localProgress = this.reducedMotion
         ? 1
-        : THREE.MathUtils.clamp((timeSinceBloom - tulip.delay) * 1.15, 0.02, 1);
+        : THREE.MathUtils.clamp((timeSinceBloom - tulip.delay) * 1.2, 0.02, 1);
       const eased = 1 - Math.pow(1 - localProgress, 3);
 
-      // Stems scale gently upward while heads bloom open
-      tulip.anchorGroup.scale.y = THREE.MathUtils.lerp(0.25, 1, eased);
-      tulip.headGroup.scale.setScalar(
-        tulip.baseHeadScale * THREE.MathUtils.lerp(0.28, 1, eased)
+      // Smoothly damp open-petal bloom state when clicked
+      tulip.openProgress = THREE.MathUtils.damp(
+        tulip.openProgress,
+        tulip.isOpen ? 1 : 0,
+        5.5,
+        delta
       );
 
-      // Petals unfurl smoothly from bud to full chalice
-      const petalOpenInner = THREE.MathUtils.lerp(0.02, 0.14, eased);
-      const petalOpenOuter = THREE.MathUtils.lerp(0.06, 0.28, eased);
-
-      tulip.innerPetals.forEach((p) => {
-        p.rotation.x = petalOpenInner + tulip.bounceOffset * 0.04;
-      });
-      tulip.outerPetals.forEach((p) => {
-        p.rotation.x = petalOpenOuter + tulip.bounceOffset * 0.07;
-      });
-
       // Second-order spring bounce when clicked
-      const springForce = -28 * tulip.bounceOffset - 5.2 * tulip.bounceVelocity;
+      const springForce = -34 * tulip.bounceOffset - 5.6 * tulip.bounceVelocity;
       tulip.bounceVelocity += springForce * delta;
       tulip.bounceOffset += tulip.bounceVelocity * delta;
 
-      // Gentle breeze sway
-      const breezeAmp = this.breezeEnabled && !this.reducedMotion ? 0.032 : 0;
-      const swayX = Math.sin(elapsed * 1.25 + idx * 0.9) * breezeAmp;
-      const swayZ = Math.cos(elapsed * 1.05 + idx * 1.1) * breezeAmp;
+      // Living idle motion: staggered sway, soft vertical float, gentle petal breathing
+      const idleBob =
+        Math.sin(elapsed * 1.15 + idx * 0.9) * 0.016 * idleScale;
+      const swayX =
+        Math.sin(elapsed * 1.25 + idx * 0.85) * 0.036 * idleScale;
+      const swayZ =
+        Math.cos(elapsed * 1.05 + idx * 1.15) * 0.034 * idleScale;
+      const breath =
+        Math.sin(elapsed * 1.65 + idx * 0.95) * 0.028 * idleScale;
 
+      tulip.anchorGroup.scale.y = THREE.MathUtils.lerp(0.25, 1, eased);
+      tulip.swayGroup.position.y =
+        tulip.baseY + idleBob + tulip.bounceOffset * 0.045;
+
+      const openScaleBoost = 1 + tulip.openProgress * 0.1 + tulip.bounceOffset * 0.035;
+      tulip.headGroup.scale.setScalar(
+        tulip.baseHeadScale * THREE.MathUtils.lerp(0.28, 1, eased) * openScaleBoost
+      );
+
+      // Petals smoothly unfurl wide open when clicked & breathe gently in idle
+      const petalOpenInner =
+        THREE.MathUtils.lerp(0.02, 0.14, eased) +
+        tulip.openProgress * 0.48 +
+        breath * 0.85 +
+        tulip.bounceOffset * 0.06;
+      const petalOpenOuter =
+        THREE.MathUtils.lerp(0.06, 0.28, eased) +
+        tulip.openProgress * 0.68 +
+        breath * 1.15 +
+        tulip.bounceOffset * 0.095;
+
+      const innerRadialZ = 0.085 + tulip.openProgress * 0.042;
+      const outerRadialZ = 0.105 + tulip.openProgress * 0.058;
+
+      for (let p = 0; p < tulip.innerPetals.length; p++) {
+        tulip.innerPetals[p].rotation.x = petalOpenInner;
+        tulip.innerPetals[p].position.z = innerRadialZ;
+      }
+      for (let p = 0; p < tulip.outerPetals.length; p++) {
+        tulip.outerPetals[p].rotation.x = petalOpenOuter;
+        tulip.outerPetals[p].position.z = outerRadialZ;
+      }
+
+      // Inner golden stamens & pistil lift softly into view as bloom opens
+      tulip.stamenGroup.position.y = tulip.openProgress * 0.045;
+      tulip.stamenGroup.scale.setScalar(1 + tulip.openProgress * 0.14);
+      tulip.pistilMesh.position.y = 0.16 + tulip.openProgress * 0.038;
+
+      // Subtle tilt lift & turn toward viewer when opened
       tulip.headGroup.rotation.x =
-        tulip.baseRotation.x + swayX + tulip.bounceOffset * 0.06;
+        tulip.baseRotation.x +
+        swayX +
+        tulip.openProgress * 0.08 +
+        tulip.bounceOffset * 0.07;
       tulip.headGroup.rotation.z =
-        tulip.baseRotation.z + swayZ - tulip.bounceOffset * 0.04;
-    });
+        tulip.baseRotation.z + swayZ - tulip.bounceOffset * 0.05;
+    }
+
+    // Gentle living idle sway on framing leaves & satin bow
+    if (!this.reducedMotion) {
+      this.bouquet.leafGroup.rotation.y =
+        Math.sin(elapsed * 0.72) * 0.022 * idleScale;
+      this.bouquet.leafGroup.rotation.z =
+        Math.cos(elapsed * 0.64) * 0.014 * idleScale;
+      this.bouquet.ribbonGroup.rotation.z =
+        Math.sin(elapsed * 0.95 + 0.5) * 0.015 * idleScale;
+    }
 
     // 4. Interactive paper front-fold flex
     this.paperFoldProgress = THREE.MathUtils.damp(
@@ -737,6 +814,7 @@ export class BouquetSceneController {
     window.removeEventListener('resize', this.handleResize);
     const canvas = this.renderer.domElement;
     canvas.removeEventListener('pointerdown', this.handlePointerDown);
+    canvas.removeEventListener('pointermove', this.handlePointerMove);
     canvas.removeEventListener('pointerup', this.handlePointerUp);
     canvas.removeEventListener('webglcontextlost', this.handleContextLost);
     canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);

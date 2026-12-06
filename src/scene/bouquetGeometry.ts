@@ -8,10 +8,15 @@ export interface TulipControlHandle {
   anchorGroup: THREE.Group;
   swayGroup: THREE.Group;
   headGroup: THREE.Group;
+  pistilMesh: THREE.Mesh;
+  stamenGroup: THREE.Group;
   innerPetals: THREE.Mesh[];
   outerPetals: THREE.Mesh[];
+  baseY: number;
   baseHeadScale: number;
   delay: number;
+  isOpen: boolean;
+  openProgress: number;
   bounceVelocity: number;
   bounceOffset: number;
   baseRotation: THREE.Euler;
@@ -20,6 +25,8 @@ export interface TulipControlHandle {
 export interface BouquetBuildResult {
   rootGroup: THREE.Group;
   tulips: TulipControlHandle[];
+  leafGroup: THREE.Group;
+  ribbonGroup: THREE.Group;
   frontLeftFold: THREE.Mesh;
   frontRightFold: THREE.Mesh;
   clickableFlowers: THREE.Object3D[];
@@ -121,8 +128,8 @@ function createTulipPetalGeometry(
   cupDepth: number,
   tipCurveIn: number
 ): THREE.BufferGeometry {
-  const segU = 18;
-  const segV = 24;
+  const segU = 12;
+  const segV = 16;
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
@@ -187,8 +194,8 @@ function createLeafGeometry(
   maxWidth: number,
   archDrop: number
 ): THREE.BufferGeometry {
-  const segU = 10;
-  const segV = 22;
+  const segU = 8;
+  const segV = 14;
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
@@ -257,8 +264,8 @@ function createWrapperSheetGeometry(options: {
     pleatFreq,
     pleatAmp,
     topScallopAmp,
-    radialSegs = 40,
-    heightSegs = 20,
+    radialSegs = 28,
+    heightSegs = 14,
   } = options;
 
   const positions: number[] = [];
@@ -332,21 +339,19 @@ export function buildBlueBouquet(
   const rootGroup = new THREE.Group();
   rootGroup.name = 'BlueTulipBouquet';
 
-  // Shared PBR Materials
+  // Shared PBR Materials (optimized velvet sheen without redundant heavy clearcoat double pass)
   const petalMaterials: Record<BluePetalVariant, THREE.MeshPhysicalMaterial> = {
     sapphire: trackMat(
       new THREE.MeshPhysicalMaterial({
         map: textures.petalMaps.sapphire,
         bumpMap: textures.petalBumpMap,
-        bumpScale: 0.014,
+        bumpScale: 0.012,
         roughnessMap: textures.petalRoughnessMap,
         roughness: 0.36,
         metalness: 0.02,
         sheen: 0.85,
         sheenRoughness: 0.34,
         sheenColor: new THREE.Color('#c7e1ff'),
-        clearcoat: 0.16,
-        clearcoatRoughness: 0.42,
         side: THREE.DoubleSide,
       })
     ),
@@ -354,15 +359,13 @@ export function buildBlueBouquet(
       new THREE.MeshPhysicalMaterial({
         map: textures.petalMaps.cerulean,
         bumpMap: textures.petalBumpMap,
-        bumpScale: 0.013,
+        bumpScale: 0.011,
         roughnessMap: textures.petalRoughnessMap,
         roughness: 0.34,
         metalness: 0.02,
         sheen: 0.85,
         sheenRoughness: 0.32,
         sheenColor: new THREE.Color('#d9ecff'),
-        clearcoat: 0.18,
-        clearcoatRoughness: 0.4,
         side: THREE.DoubleSide,
       })
     ),
@@ -370,15 +373,13 @@ export function buildBlueBouquet(
       new THREE.MeshPhysicalMaterial({
         map: textures.petalMaps.powder,
         bumpMap: textures.petalBumpMap,
-        bumpScale: 0.012,
+        bumpScale: 0.01,
         roughnessMap: textures.petalRoughnessMap,
         roughness: 0.32,
         metalness: 0.01,
         sheen: 0.9,
         sheenRoughness: 0.3,
         sheenColor: new THREE.Color('#eef6ff'),
-        clearcoat: 0.2,
-        clearcoatRoughness: 0.38,
         side: THREE.DoubleSide,
       })
     ),
@@ -427,15 +428,13 @@ export function buildBlueBouquet(
   const dewdropMaterial = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: new THREE.Color('#eef7ff'),
-      roughness: 0.04,
-      metalness: 0.0,
-      transmission: isSoftwareGl ? 0 : 0.92,
+      roughness: 0.05,
+      metalness: 0.05,
       transparent: true,
-      opacity: isSoftwareGl ? 0.55 : 1.0,
-      ior: 1.33,
-      thickness: 0.12,
+      opacity: 0.72,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.03,
+      clearcoatRoughness: 0.04,
+      depthWrite: false,
     })
   );
 
@@ -452,13 +451,11 @@ export function buildBlueBouquet(
   );
 
   const innerTissueMaterial = trackMat(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       map: textures.paperMap,
       color: new THREE.Color('#eef4ff'),
-      roughness: 0.78,
+      roughness: 0.76,
       metalness: 0.0,
-      sheen: 0.4,
-      sheenColor: new THREE.Color('#ffffff'),
       side: THREE.DoubleSide,
     })
   );
@@ -467,24 +464,20 @@ export function buildBlueBouquet(
     new THREE.MeshPhysicalMaterial({
       map: textures.ribbonMap,
       color: new THREE.Color('#8bb4ea'),
-      roughness: 0.24,
-      metalness: 0.12,
-      sheen: 0.95,
-      sheenRoughness: 0.22,
+      roughness: 0.26,
+      metalness: 0.1,
+      sheen: 0.85,
+      sheenRoughness: 0.25,
       sheenColor: new THREE.Color('#e3f0ff'),
-      clearcoat: 0.35,
-      clearcoatRoughness: 0.28,
       side: THREE.DoubleSide,
     })
   );
 
   const babysBreathMaterial = trackMat(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: new THREE.Color('#fffdf9'),
-      roughness: 0.38,
+      roughness: 0.4,
       metalness: 0.0,
-      sheen: 0.65,
-      sheenColor: new THREE.Color('#e2eeff'),
     })
   );
 
@@ -549,13 +542,15 @@ export function buildBlueBouquet(
     // Green calyx cup joining stem to petals
     const calyx = new THREE.Mesh(calyxGeo, stemMaterial);
     calyx.position.y = 0.02;
-    calyx.castShadow = true;
     headGroup.add(calyx);
 
     // Pistil & 6 stamens inside cup
     const pistil = new THREE.Mesh(pistilGeo, pistilMaterial);
     pistil.position.y = 0.16;
     headGroup.add(pistil);
+
+    const stamenGroup = new THREE.Group();
+    headGroup.add(stamenGroup);
 
     for (let s = 0; s < 6; s++) {
       const angle = (s / 6) * Math.PI * 2;
@@ -571,7 +566,7 @@ export function buildBlueBouquet(
       anther.rotation.z = -0.25;
       stamenWrap.add(anther);
 
-      headGroup.add(stamenWrap);
+      stamenGroup.add(stamenWrap);
     }
 
     // Petals (3 inner + 3 outer)
@@ -586,7 +581,7 @@ export function buildBlueBouquet(
       const innerPetal = new THREE.Mesh(innerPetalGeo, mat);
       innerPetal.position.set(0, 0.02, 0.085);
       innerPetal.rotation.x = 0.12;
-      innerPetal.castShadow = true;
+      innerPetal.castShadow = !isSoftwareGl;
       innerPetal.receiveShadow = true;
       innerPetal.userData.tulipId = idx;
       innerHolder.add(innerPetal);
@@ -602,7 +597,7 @@ export function buildBlueBouquet(
       const outerPetal = new THREE.Mesh(outerPetalGeo, mat);
       outerPetal.position.set(0, 0.015, 0.105);
       outerPetal.rotation.x = 0.25;
-      outerPetal.castShadow = true;
+      outerPetal.castShadow = !isSoftwareGl;
       outerPetal.receiveShadow = true;
       outerPetal.userData.tulipId = idx;
       outerHolder.add(outerPetal);
@@ -626,10 +621,15 @@ export function buildBlueBouquet(
       anchorGroup,
       swayGroup,
       headGroup,
+      pistilMesh: pistil,
+      stamenGroup,
       innerPetals,
       outerPetals,
+      baseY: tipPoint.y,
       baseHeadScale: cfg.scale,
       delay: cfg.delay,
+      isOpen: false,
+      openProgress: 0,
       bounceVelocity: 0,
       bounceOffset: 0,
       baseRotation,
@@ -637,6 +637,8 @@ export function buildBlueBouquet(
   });
 
   // 2. Sculpted Arching Tulip Leaves framing the blooms
+  const leafGroup = new THREE.Group();
+  rootGroup.add(leafGroup);
   const leafGeoA = trackGeo(createLeafGeometry(1.65, 0.44, 0.62));
   const leafGeoB = trackGeo(createLeafGeometry(1.42, 0.38, 0.55));
   const leafConfigs = [
@@ -654,9 +656,9 @@ export function buildBlueBouquet(
     leaf.position.set(lc.pos[0], lc.pos[1], lc.pos[2]);
     leaf.rotation.set(lc.rot[0], lc.rot[1], lc.rot[2]);
     leaf.scale.setScalar(lc.scale);
-    leaf.castShadow = true;
+    leaf.castShadow = !isSoftwareGl;
     leaf.receiveShadow = true;
-    rootGroup.add(leaf);
+    leafGroup.add(leaf);
   });
 
   // 3. Delicate Baby's Breath (Gypsophila) Accent Sprigs via InstancedMesh
@@ -693,9 +695,8 @@ export function buildBlueBouquet(
 
   sprigBranches.forEach((pts, bIdx) => {
     const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)));
-    const twigGeo = trackGeo(new THREE.TubeGeometry(curve, 16, 0.011, 6, false));
+    const twigGeo = trackGeo(new THREE.TubeGeometry(curve, 12, 0.011, 5, false));
     const twig = new THREE.Mesh(twigGeo, stemMaterial);
-    twig.castShadow = true;
     rootGroup.add(twig);
 
     // Sub-twigs & cluster of tiny pearl florets
@@ -722,7 +723,7 @@ export function buildBlueBouquet(
     });
   });
 
-  const floretGeo = trackGeo(new THREE.IcosahedronGeometry(0.036, 1));
+  const floretGeo = trackGeo(new THREE.IcosahedronGeometry(0.036, 0));
   const floretsMesh = new THREE.InstancedMesh(
     floretGeo,
     babysBreathMaterial,
@@ -731,7 +732,6 @@ export function buildBlueBouquet(
   floretTransforms.forEach((m, i) => floretsMesh.setMatrixAt(i, m));
   floretsMesh.instanceMatrix.needsUpdate = true;
   floretsMesh.computeBoundingSphere();
-  floretsMesh.castShadow = true;
   rootGroup.add(floretsMesh);
 
   // 4. Layered Artisanal Wrapping Paper & Satin Ribbon
@@ -903,6 +903,8 @@ export function buildBlueBouquet(
   return {
     rootGroup,
     tulips,
+    leafGroup,
+    ribbonGroup,
     frontLeftFold,
     frontRightFold,
     clickableFlowers,
