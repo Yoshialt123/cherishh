@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ChevronDown,
   ChevronUp,
@@ -57,6 +58,9 @@ export const BouquetViewport: React.FC<BouquetViewportProps> = ({
   paperToggleRef.current = onPaperToggle;
 
   const [mood, setMood] = useState<LightingMood>('morning');
+  const moodRef = useRef<LightingMood>(mood);
+  moodRef.current = mood;
+
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('front');
   const [breezeOn, setBreezeOn] = useState(true);
   const [dockCollapsed, setDockCollapsed] = useState(false);
@@ -64,16 +68,84 @@ export const BouquetViewport: React.FC<BouquetViewportProps> = ({
   const [activeFlowerNote, setActiveFlowerNote] = useState<{
     name: string;
     note: string;
+    isOpen: boolean;
+    tulipId: number;
   } | null>(null);
+
+  const whisperAbortRef = useRef<AbortController | null>(null);
+  const lastWhisperByTulipRef = useRef<Record<number, string>>({});
+  const whisperErrorNotifiedRef = useRef(false);
 
   useEffect(() => {
     const mount = canvasMountRef.current;
     if (!mount) return;
 
     const controller = new BouquetSceneController(mount, {
-      onFlowerSelect: (name, note) => {
-        setActiveFlowerNote({ name, note });
-        flowerOpenRef.current?.(name, note);
+      onFlowerSelect: (name, baseNote, isOpen, tulipId) => {
+        whisperAbortRef.current?.abort();
+        const abortController = new AbortController();
+        whisperAbortRef.current = abortController;
+
+        const previousText = lastWhisperByTulipRef.current[tulipId] || '';
+        const immediateNote = previousText || baseNote;
+
+        setActiveFlowerNote({
+          name,
+          note: immediateNote,
+          isOpen,
+          tulipId,
+        });
+        flowerOpenRef.current?.(name, immediateNote);
+
+        fetch('/api/ai/flower-whisper', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: abortController.signal,
+          body: JSON.stringify({
+            flowerName: name,
+            baseNote,
+            previousText,
+            lightingMood: moodRef.current,
+            isOpen,
+          }),
+        })
+          .then(async (res) => {
+            const data = (await res.json().catch(() => ({}))) as {
+              note?: string;
+              error?: string;
+            };
+            if (!res.ok || !data.note) {
+              throw new Error(
+                data.error || `Could not refresh flower wording (${res.status})`
+              );
+            }
+            if (abortController.signal.aborted) return;
+
+            const freshNote = data.note.trim();
+            if (!freshNote) return;
+
+            whisperErrorNotifiedRef.current = false;
+            lastWhisperByTulipRef.current[tulipId] = freshNote;
+            setActiveFlowerNote((prev) =>
+              prev && prev.tulipId === tulipId
+                ? { ...prev, note: freshNote, isOpen }
+                : prev
+            );
+            if (freshNote !== immediateNote) {
+              flowerOpenRef.current?.(name, freshNote);
+            }
+          })
+          .catch((err) => {
+            if (abortController.signal.aborted) return;
+            if (!whisperErrorNotifiedRef.current) {
+              whisperErrorNotifiedRef.current = true;
+              const msg =
+                err instanceof Error
+                  ? err.message
+                  : 'Unable to rephrase flower note.';
+              notifyRef.current(msg);
+            }
+          });
       },
       onPaperTouch: (touched) => {
         notifyRef.current(
@@ -90,6 +162,7 @@ export const BouquetViewport: React.FC<BouquetViewportProps> = ({
     controllerRef.current = controller;
 
     return () => {
+      whisperAbortRef.current?.abort();
       controller.dispose();
       controllerRef.current = null;
     };
@@ -130,6 +203,8 @@ export const BouquetViewport: React.FC<BouquetViewportProps> = ({
   };
 
   const handleReplayBloom = () => {
+    whisperAbortRef.current?.abort();
+    setActiveFlowerNote(null);
     controllerRef.current?.replayBloom();
     notifyRef.current('Blooming anew for Cherish ♡');
   };
@@ -186,33 +261,54 @@ export const BouquetViewport: React.FC<BouquetViewportProps> = ({
       </header>
 
       {/* Selected Tulip Note Banner (top-center subtle floating note, dismissible) */}
-      {activeFlowerNote && (
-        <div
-          role="status"
-          className={`absolute left-1/2 top-20 z-20 flex max-w-[min(420px,90vw)] -translate-x-1/2 items-center gap-3 rounded-xl border px-4 py-2.5 text-left shadow-lg transition-colors sm:top-6 ${
-            isDark
-              ? 'border-[#334b74] bg-[#162238]/95 text-[#e6efff]'
-              : 'border-[#d7e4f7] bg-[#ffffff]/95 text-[#273d5e]'
-          }`}
-        >
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[11px] font-semibold tracking-wide text-[#4983d6]">
-              {activeFlowerNote.name}
-            </p>
-            <p className="mt-0.5 text-xs leading-snug opacity-90">
-              {activeFlowerNote.note}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setActiveFlowerNote(null)}
-            aria-label="Dismiss flower note"
-            className="shrink-0 rounded-md px-2 py-1 text-xs opacity-70 transition-opacity hover:opacity-100"
+      <AnimatePresence>
+        {activeFlowerNote && (
+          <motion.div
+            key={`banner-${activeFlowerNote.tulipId}`}
+            role="status"
+            initial={{ opacity: 0, y: -10, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -8, scale: 0.97 }}
+            transition={{ duration: 0.26, ease: 'easeOut' }}
+            className={`absolute left-1/2 top-20 z-20 flex w-[min(430px,90vw)] -translate-x-1/2 items-center gap-3 rounded-xl border px-4 py-2.5 text-left shadow-lg transition-colors sm:top-6 ${
+              isDark
+                ? 'border-[#334b74] bg-[#162238]/95 text-[#e6efff]'
+                : 'border-[#d7e4f7] bg-[#ffffff]/95 text-[#273d5e]'
+            }`}
           >
-            ✕
-          </button>
-        </div>
-      )}
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <p className="truncate text-[11px] font-semibold tracking-wide text-[#4983d6]">
+                  {activeFlowerNote.name}
+                </p>
+                <span className="shrink-0 text-[10px] font-medium tracking-wide opacity-65">
+                  {activeFlowerNote.isOpen ? 'Opened ✿' : 'Resting ♡'}
+                </span>
+              </div>
+              <AnimatePresence mode="wait">
+                <motion.p
+                  key={activeFlowerNote.note}
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.24, ease: 'easeOut' }}
+                  className="mt-0.5 text-xs leading-snug opacity-90"
+                >
+                  {activeFlowerNote.note}
+                </motion.p>
+              </AnimatePresence>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveFlowerNote(null)}
+              aria-label="Dismiss flower note"
+              className="shrink-0 rounded-md px-2 py-1 text-xs opacity-70 transition-opacity hover:opacity-100"
+            >
+              ✕
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Collapsible Bottom Control Dock (Zero Center Occlusion, No backdrop-filter) */}
       <div
