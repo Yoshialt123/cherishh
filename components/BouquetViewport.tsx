@@ -17,6 +17,10 @@ import {
 interface BouquetViewportProps {
   isVisible: boolean;
   onNotify: (message: string) => void;
+  onMoodChange?: (mood: LightingMood) => void;
+  onBreezeChange?: (enabled: boolean) => void;
+  onFlowerOpen?: (name: string, note: string) => void;
+  onPaperToggle?: (opened: boolean) => void;
 }
 
 const LIGHTING_OPTIONS: {
@@ -38,11 +42,19 @@ const CAMERA_OPTIONS: { id: CameraPreset; label: string }[] = [
 export const BouquetViewport: React.FC<BouquetViewportProps> = ({
   isVisible,
   onNotify,
+  onMoodChange,
+  onBreezeChange,
+  onFlowerOpen,
+  onPaperToggle,
 }) => {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const controllerRef = useRef<BouquetSceneController | null>(null);
   const notifyRef = useRef(onNotify);
   notifyRef.current = onNotify;
+  const flowerOpenRef = useRef(onFlowerOpen);
+  flowerOpenRef.current = onFlowerOpen;
+  const paperToggleRef = useRef(onPaperToggle);
+  paperToggleRef.current = onPaperToggle;
 
   const [mood, setMood] = useState<LightingMood>('morning');
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('front');
@@ -61,6 +73,7 @@ export const BouquetViewport: React.FC<BouquetViewportProps> = ({
     const controller = new BouquetSceneController(mount, {
       onFlowerSelect: (name, note) => {
         setActiveFlowerNote({ name, note });
+        flowerOpenRef.current?.(name, note);
       },
       onPaperTouch: (touched) => {
         notifyRef.current(
@@ -68,6 +81,7 @@ export const BouquetViewport: React.FC<BouquetViewportProps> = ({
             ? 'Wrapping folds opened gently ♡'
             : 'Wrapping folds tucked back ♡'
         );
+        paperToggleRef.current?.(touched);
       },
       onContextLost: () => setContextLost(true),
       onContextRestored: () => setContextLost(false),
@@ -107,6 +121,7 @@ export const BouquetViewport: React.FC<BouquetViewportProps> = ({
   const handleMoodChange = (nextMood: LightingMood) => {
     setMood(nextMood);
     controllerRef.current?.setMood(nextMood);
+    onMoodChange?.(nextMood);
   };
 
   const handleCameraChange = (preset: CameraPreset) => {
@@ -123,6 +138,7 @@ export const BouquetViewport: React.FC<BouquetViewportProps> = ({
     const next = !breezeOn;
     setBreezeOn(next);
     controllerRef.current?.setBreezeEnabled(next);
+    onBreezeChange?.(next);
   };
 
   const isDark = mood === 'moonlight';

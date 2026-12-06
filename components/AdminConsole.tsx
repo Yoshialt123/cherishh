@@ -11,17 +11,21 @@ import {
   Flower2,
   Heart,
   Home,
+  Image as ImageIcon,
   LogOut,
   Plus,
   Search,
   Send,
   Sun,
   Trash2,
+  Trees,
 } from 'lucide-react';
+import { AdminTreeManager } from './AdminTreeManager';
 import {
   DailyNoteRow,
   deleteGardenEntry,
   fetchAllNotesAdmin,
+  fetchTreePhotosAdmin,
   formatCalendarDate,
   formatDateTime,
   GardenNoteType,
@@ -33,14 +37,19 @@ import {
   toggleGardenPublish,
 } from '../services/gardenApi';
 
-export type GardenRoute = '/' | '/little-notes' | '/sticky-notes' | '/admin';
+export type GardenRoute =
+  | '/'
+  | '/little-notes'
+  | '/sticky-notes'
+  | '/cherish-tree'
+  | '/admin';
 
 interface AdminConsoleProps {
   onNavigate: (route: GardenRoute) => void;
   onNotify: (message: string) => void;
 }
 
-type AdminTab = 'overview' | 'daily' | 'sticky';
+type AdminTab = 'overview' | 'daily' | 'sticky' | 'tree';
 
 interface CombinedEntry {
   id: string;
@@ -70,6 +79,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [dailyNotes, setDailyNotes] = useState<DailyNoteRow[]>([]);
   const [stickyNotes, setStickyNotes] = useState<StickyNoteRow[]>([]);
+  const [treePhotoCount, setTreePhotoCount] = useState<number>(0);
   const [dataLoading, setDataLoading] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
 
@@ -98,9 +108,16 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     setDataLoading(true);
     setDataError(null);
     try {
-      const { daily, sticky } = await fetchAllNotesAdmin();
+      const [{ daily, sticky }, treeRes] = await Promise.all([
+        fetchAllNotesAdmin(),
+        fetchTreePhotosAdmin({ offset: 0, pageSize: 1 }).catch(() => ({
+          rows: [],
+          totalCount: 0,
+        })),
+      ]);
       setDailyNotes(daily);
       setStickyNotes(sticky);
+      setTreePhotoCount(treeRes.totalCount);
     } catch (err) {
       setDataError(
         err instanceof Error ? err.message : 'Unable to load garden entries.'
@@ -178,7 +195,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (activeTab === 'overview') return;
+    if (activeTab !== 'daily' && activeTab !== 'sticky') return;
     setSaving(true);
     setFormFeedback(null);
 
@@ -477,6 +494,19 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
             <Heart className="h-4 w-4 shrink-0" />
             Little Notes
           </button>
+
+          <button
+            type="button"
+            onClick={() => resetForm('tree')}
+            className={`inline-flex items-center gap-2.5 whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition-colors ${
+              activeTab === 'tree'
+                ? 'bg-[#eaf2fe] text-[#254d85]'
+                : 'text-[#5b708f] hover:bg-[#f4f8ff] hover:text-[#254d85]'
+            }`}
+          >
+            <Trees className="h-4 w-4 shrink-0" />
+            Cherish Tree
+          </button>
         </nav>
 
         <p className="mt-6 hidden px-3 pb-2 text-[11px] font-semibold tracking-wider text-[#7c90ad] md:block">
@@ -508,6 +538,14 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
             <Sun className="h-3.5 w-3.5" />
             Daily Words Board
           </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('/cherish-tree')}
+            className="inline-flex items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#5b708f] hover:bg-[#f4f8ff] hover:text-[#254d85]"
+          >
+            <Trees className="h-3.5 w-3.5" />
+            The Cherish Tree
+          </button>
         </div>
 
         <div className="mt-auto hidden border-t border-[#e7eef9] pt-4 md:block">
@@ -536,30 +574,36 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
             <h1 className="font-display text-3xl font-normal text-[#254d85] sm:text-4xl">
               {activeTab === 'overview'
                 ? 'A lovely day to create ♡'
-                : activeTab === 'daily'
-                  ? editingId
-                    ? 'Edit Daily Note ♡'
-                    : 'Daily Notes'
-                  : editingId
-                    ? 'Edit Little Note ♡'
-                    : 'Little Notes'}
+                : activeTab === 'tree'
+                  ? 'The Cherish Tree Photos'
+                  : activeTab === 'daily'
+                    ? editingId
+                      ? 'Edit Daily Note ♡'
+                      : 'Daily Notes'
+                    : editingId
+                      ? 'Edit Little Note ♡'
+                      : 'Little Notes'}
             </h1>
             <p className="mt-1 text-xs text-[#647896]">
               {activeTab === 'overview'
-                ? 'A little space to care for the notes you write for Cherish.'
-                : activeTab === 'daily'
-                  ? 'A thought for each day — featured on the bouquet card & Daily Words board.'
-                  : 'Letters and little things to keep close on the Little Notes page.'}
+                ? 'A little space to care for the notes and photos you keep for Cherish.'
+                : activeTab === 'tree'
+                  ? 'Upload and organize photo memories for The Cherish Tree.'
+                  : activeTab === 'daily'
+                    ? 'A thought for each day — featured on the bouquet card & Daily Words board.'
+                    : 'Letters and little things to keep close on the Little Notes page.'}
             </p>
           </div>
 
           <div className="flex items-center gap-2.5">
             <button
               type="button"
-              onClick={() => onNavigate('/')}
+              onClick={() =>
+                onNavigate(activeTab === 'tree' ? '/cherish-tree' : '/')
+              }
               className="whitespace-nowrap rounded-xl border border-[#dce6f5] bg-white px-3.5 py-2 text-xs font-semibold text-[#2f64ad] hover:bg-[#f4f8ff]"
             >
-              View Garden
+              {activeTab === 'tree' ? 'View Cherish Tree' : 'View Garden'}
             </button>
             <div
               title={user.email || 'Admin'}
@@ -583,7 +627,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         {activeTab === 'overview' && (
           <div className="space-y-6">
             {/* KPI Strip */}
-            <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+            <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
               <div className="flex items-center gap-3.5 rounded-2xl border border-[#dce6f5] bg-white p-4 shadow-xs">
                 <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[#fdf0f5] text-[#c25b80]">
                   <Heart className="h-5 w-5" />
@@ -608,6 +652,20 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   </span>
                   <strong className="font-display text-2xl font-normal text-[#254d85] tabular-nums">
                     {dataLoading ? '—' : stats.daily}
+                  </strong>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3.5 rounded-2xl border border-[#dce6f5] bg-white p-4 shadow-xs">
+                <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[#e7f4fb] text-[#286fa3]">
+                  <ImageIcon className="h-5 w-5" />
+                </div>
+                <div>
+                  <span className="block text-xs text-[#647896]">
+                    Tree Photos
+                  </span>
+                  <strong className="font-display text-2xl font-normal text-[#254d85] tabular-nums">
+                    {dataLoading ? '—' : treePhotoCount}
                   </strong>
                 </div>
               </div>
@@ -740,14 +798,14 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   </div>
                 </div>
 
-                <div className="mt-5 grid grid-cols-2 gap-2.5">
+                <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <button
                     type="button"
                     onClick={() => resetForm('daily')}
                     className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#2f64ad] px-3 py-2.5 text-xs font-semibold text-white hover:bg-[#245294]"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    New Daily Note
+                    Daily Note
                   </button>
                   <button
                     type="button"
@@ -755,7 +813,15 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                     className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#d6e3f5] bg-[#f4f8ff] px-3 py-2.5 text-xs font-semibold text-[#2f64ad] hover:bg-[#eaf2fe]"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    New Little Note
+                    Little Note
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => resetForm('tree')}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#d6e3f5] bg-[#f4f8ff] px-3 py-2.5 text-xs font-semibold text-[#2f64ad] hover:bg-[#eaf2fe]"
+                  >
+                    <Trees className="h-3.5 w-3.5" />
+                    Tree Photos
                   </button>
                 </div>
               </section>
@@ -763,8 +829,16 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
           </div>
         )}
 
+        {/* CHERISH TREE PHOTO UPLOADER & MANAGER */}
+        {activeTab === 'tree' && (
+          <AdminTreeManager
+            onNotify={onNotify}
+            onStatsChange={setTreePhotoCount}
+          />
+        )}
+
         {/* EDITOR TAB (DAILY / STICKY) */}
-        {activeTab !== 'overview' && (
+        {(activeTab === 'daily' || activeTab === 'sticky') && (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             {/* Entries List */}
             <section className="rounded-2xl border border-[#dce6f5] bg-white p-5 shadow-xs lg:col-span-6">

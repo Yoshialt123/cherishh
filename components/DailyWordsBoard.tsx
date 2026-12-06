@@ -7,6 +7,8 @@ import {
   Copy,
   Heart,
   LayoutGrid,
+  Music,
+  Pause,
   Pin,
   RefreshCw,
   Search,
@@ -23,6 +25,9 @@ import {
 interface DailyWordsBoardProps {
   onBack: () => void;
   onNotify: (message: string) => void;
+  musicPlaying?: boolean;
+  onToggleMusic?: () => void;
+  onDailyWordOpen?: (note: DailyNoteRow | null) => void;
 }
 
 const PAGE_SIZE = 20;
@@ -72,6 +77,9 @@ const FAV_STORAGE_KEY = 'cherish_fav_daily_words';
 export const DailyWordsBoard: React.FC<DailyWordsBoardProps> = ({
   onBack,
   onNotify,
+  musicPlaying,
+  onToggleMusic,
+  onDailyWordOpen,
 }) => {
   const [notes, setNotes] = useState<DailyNoteRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -195,6 +203,10 @@ export const DailyWordsBoard: React.FC<DailyWordsBoardProps> = ({
       ? filteredNotes[activeIndex]
       : null;
 
+  useEffect(() => {
+    onDailyWordOpen?.(activeNote);
+  }, [activeNote, onDailyWordOpen]);
+
   const activeStyle =
     activeIndex !== null
       ? NOTE_STYLES[activeIndex % NOTE_STYLES.length]
@@ -250,9 +262,30 @@ export const DailyWordsBoard: React.FC<DailyWordsBoardProps> = ({
             Back to the garden
           </button>
 
-          <span className="text-xs text-[#647896] tabular-nums">
-            {notes.length} pinned · {favCount} saved
-          </span>
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-[#647896] tabular-nums">
+              {notes.length} pinned · {favCount} saved
+            </span>
+            {onToggleMusic && (
+              <button
+                type="button"
+                onClick={onToggleMusic}
+                aria-label={musicPlaying ? 'Pause song' : 'Play song'}
+                aria-pressed={!!musicPlaying}
+                className={`grid h-9 w-9 place-items-center rounded-full border shadow-sm transition-transform hover:-translate-y-0.5 ${
+                  musicPlaying
+                    ? 'border-[#9ec1f3] bg-[#eaf3ff] text-[#245294]'
+                    : 'border-[#dce6f5] bg-white text-[#2f64ad]'
+                }`}
+              >
+                {musicPlaying ? (
+                  <Pause className="h-3.5 w-3.5" />
+                ) : (
+                  <Music className="h-3.5 w-3.5" />
+                )}
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Header */}

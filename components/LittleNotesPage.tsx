@@ -6,6 +6,8 @@ import {
   ChevronRight,
   Copy,
   Heart,
+  Music,
+  Pause,
   RefreshCw,
   Search,
   Sparkles,
@@ -20,6 +22,9 @@ import {
 interface LittleNotesPageProps {
   onBack: () => void;
   onNotify: (message: string) => void;
+  musicPlaying?: boolean;
+  onToggleMusic?: () => void;
+  onNoteOpen?: (note: StickyNoteRow | null) => void;
 }
 
 const PAPER_THEMES = [
@@ -54,6 +59,9 @@ const FAV_STORAGE_KEY = 'cherish_fav_little_notes';
 export const LittleNotesPage: React.FC<LittleNotesPageProps> = ({
   onBack,
   onNotify,
+  musicPlaying,
+  onToggleMusic,
+  onNoteOpen,
 }) => {
   const [notes, setNotes] = useState<StickyNoteRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -126,6 +134,10 @@ export const LittleNotesPage: React.FC<LittleNotesPageProps> = ({
       ? filteredNotes[activeIndex]
       : null;
 
+  useEffect(() => {
+    onNoteOpen?.(activeNote);
+  }, [activeNote, onNoteOpen]);
+
   const activeTheme =
     activeIndex !== null
       ? PAPER_THEMES[activeIndex % PAPER_THEMES.length]
@@ -190,10 +202,31 @@ export const LittleNotesPage: React.FC<LittleNotesPageProps> = ({
             Back to the garden
           </button>
 
-          <span className="text-xs text-[#647896] tabular-nums">
-            {notes.length} {notes.length === 1 ? 'letter' : 'letters'} ·{' '}
-            {favCount} saved
-          </span>
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-[#647896] tabular-nums">
+              {notes.length} {notes.length === 1 ? 'letter' : 'letters'} ·{' '}
+              {favCount} saved
+            </span>
+            {onToggleMusic && (
+              <button
+                type="button"
+                onClick={onToggleMusic}
+                aria-label={musicPlaying ? 'Pause song' : 'Play song'}
+                aria-pressed={!!musicPlaying}
+                className={`grid h-9 w-9 place-items-center rounded-full border shadow-sm transition-transform hover:-translate-y-0.5 ${
+                  musicPlaying
+                    ? 'border-[#9ec1f3] bg-[#eaf3ff] text-[#245294]'
+                    : 'border-[#dce6f5] bg-white text-[#2f64ad]'
+                }`}
+              >
+                {musicPlaying ? (
+                  <Pause className="h-3.5 w-3.5" />
+                ) : (
+                  <Music className="h-3.5 w-3.5" />
+                )}
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Hero Heading */}

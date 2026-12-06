@@ -7,7 +7,6 @@ interface SideMenuProps {
   currentRoute: GardenRoute;
   onClose: () => void;
   onNavigate: (route: GardenRoute) => void;
-  onComingSoon: (name: string) => void;
 }
 
 export const SideMenu: React.FC<SideMenuProps> = ({
@@ -15,7 +14,6 @@ export const SideMenu: React.FC<SideMenuProps> = ({
   currentRoute,
   onClose,
   onNavigate,
-  onComingSoon,
 }) => {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -140,10 +138,14 @@ export const SideMenu: React.FC<SideMenuProps> = ({
 
           <button
             type="button"
-            onClick={() => onComingSoon('The Cherish Tree')}
-            className="flex w-full items-start gap-3.5 px-2.5 py-4 text-left text-[#2e4970] transition-colors hover:bg-[#f2f7ff]"
+            onClick={() => handleGo('/cherish-tree')}
+            className={`flex w-full items-start gap-3.5 px-2.5 py-4 text-left transition-colors hover:bg-[#f2f7ff] ${
+              currentRoute === '/cherish-tree'
+                ? 'bg-[#f4f8ff] text-[#1f4782]'
+                : 'text-[#2e4970]'
+            }`}
           >
-            <span className="mt-0.5 text-base text-[#4e8a72]" aria-hidden="true">
+            <span className="mt-0.5 text-base text-[#3b73c9]" aria-hidden="true">
               ❀
             </span>
             <span>
@@ -151,14 +153,14 @@ export const SideMenu: React.FC<SideMenuProps> = ({
                 The Cherish Tree
               </strong>
               <small className="mt-0.5 block text-xs text-[#687b96]">
-                A garden that will grow — coming soon
+                A blooming blue tree of shared memories
               </small>
             </span>
           </button>
         </div>
 
         <p className="mt-7 text-xs leading-relaxed text-[#7184a0]">
-          This garden is still growing. More surprises will bloom here soon. ♡
+          This garden grows with every note, word, and memory shared for Cherish. ♡
         </p>
 
         <div className="mt-auto border-t border-[#eaf0f9] pt-5">
