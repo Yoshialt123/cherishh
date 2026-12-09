@@ -176,6 +176,11 @@ export class BouquetSceneController {
   private paperFoldProgress = 0;
   private breezeEnabled = true;
 
+  private fmnOpened = false;
+  private fmnOpenProgress = 0;
+  private fmnBounceVelocity = 0;
+  private fmnBounceOffset = 0;
+
   constructor(container: HTMLElement, callbacks: BouquetSceneCallbacks = {}) {
     this.container = container;
     this.callbacks = callbacks;
@@ -414,7 +419,36 @@ export class BouquetSceneController {
       false
     );
     if (flowerHits.length > 0) {
-      const tulipId = flowerHits[0].object.userData.tulipId as number;
+      const hitObj = flowerHits[0].object;
+      if (hitObj.userData.flowerType === 'forgetMeNot') {
+        this.fmnOpened = !this.fmnOpened;
+        this.fmnBounceVelocity = this.fmnOpened ? 4.8 : -2.8;
+        this.callbacks.onFlowerSelect?.(
+          'Blue Forget-Me-Nots',
+          'Tiny sky-blue blooms whispering that you are always remembered ♡',
+          this.fmnOpened,
+          100
+        );
+        return;
+      }
+
+      const lilyId = hitObj.userData.lilyId;
+      if (typeof lilyId === 'number') {
+        const lily = this.bouquet.lilies[lilyId];
+        if (lily) {
+          lily.isOpen = !lily.isOpen;
+          lily.bounceVelocity = lily.isOpen ? 4.6 : -2.6;
+          this.callbacks.onFlowerSelect?.(
+            lily.name,
+            lily.note,
+            lily.isOpen,
+            20 + lily.id
+          );
+          return;
+        }
+      }
+
+      const tulipId = hitObj.userData.tulipId as number;
       const tulip = this.bouquet.tulips[tulipId];
       if (tulip) {
         tulip.isOpen = !tulip.isOpen;
@@ -475,11 +509,21 @@ export class BouquetSceneController {
     this.bloomCurrent = 0.04;
     this.bloomTarget = 1;
     this.bloomStartTime = performance.now();
+    this.fmnOpened = false;
+    this.fmnOpenProgress = 0;
+    this.fmnBounceVelocity = 0;
+    this.fmnBounceOffset = 0;
     this.bouquet.tulips.forEach((tulip) => {
       tulip.isOpen = false;
       tulip.openProgress = 0;
       tulip.bounceVelocity = 0;
       tulip.bounceOffset = 0;
+    });
+    this.bouquet.lilies.forEach((lily) => {
+      lily.isOpen = false;
+      lily.openProgress = 0;
+      lily.bounceVelocity = 0;
+      lily.bounceOffset = 0;
     });
   }
 
@@ -757,14 +801,129 @@ export class BouquetSceneController {
         tulip.baseRotation.z + swayZ - tulip.bounceOffset * 0.05;
     }
 
-    // Gentle living idle sway on framing leaves & satin bow
+    // 3B. Blue Oriental Lilies: bloom reveal, idle star sway, open unfurl & spring bounce
+    for (let idx = 0; idx < this.bouquet.lilies.length; idx++) {
+      const lily = this.bouquet.lilies[idx];
+      const localProgress = this.reducedMotion
+        ? 1
+        : THREE.MathUtils.clamp((timeSinceBloom - lily.delay) * 1.18, 0.02, 1);
+      const eased = 1 - Math.pow(1 - localProgress, 3);
+
+      lily.openProgress = THREE.MathUtils.damp(
+        lily.openProgress,
+        lily.isOpen ? 1 : 0,
+        5.5,
+        delta
+      );
+
+      const springForce = -34 * lily.bounceOffset - 5.5 * lily.bounceVelocity;
+      lily.bounceVelocity += springForce * delta;
+      lily.bounceOffset += lily.bounceVelocity * delta;
+
+      const phase = idx + 3.2;
+      const idleBob =
+        Math.sin(elapsed * 1.1 + phase * 0.9) * 0.015 * idleScale;
+      const swayX =
+        Math.sin(elapsed * 1.18 + phase * 0.85) * 0.032 * idleScale;
+      const swayZ =
+        Math.cos(elapsed * 1.02 + phase * 1.15) * 0.03 * idleScale;
+      const breath =
+        Math.sin(elapsed * 1.55 + phase * 0.9) * 0.025 * idleScale;
+
+      lily.anchorGroup.scale.y = THREE.MathUtils.lerp(0.25, 1, eased);
+      lily.swayGroup.position.y =
+        lily.baseY + idleBob + lily.bounceOffset * 0.042;
+
+      const openScaleBoost = 1 + lily.openProgress * 0.11 + lily.bounceOffset * 0.035;
+      lily.headGroup.scale.setScalar(
+        lily.baseHeadScale * THREE.MathUtils.lerp(0.28, 1, eased) * openScaleBoost
+      );
+
+      const innerOpenRot =
+        THREE.MathUtils.lerp(0.14, 0.34, eased) +
+        lily.openProgress * 0.42 +
+        breath * 0.9 +
+        lily.bounceOffset * 0.065;
+      const outerOpenRot =
+        THREE.MathUtils.lerp(0.2, 0.46, eased) +
+        lily.openProgress * 0.52 +
+        breath * 1.1 +
+        lily.bounceOffset * 0.085;
+
+      const innerRadialZ = 0.032 + lily.openProgress * 0.022;
+      const outerRadialZ = 0.038 + lily.openProgress * 0.028;
+
+      for (let p = 0; p < lily.innerTepals.length; p++) {
+        lily.innerTepals[p].rotation.x = innerOpenRot;
+        lily.innerTepals[p].position.z = innerRadialZ;
+      }
+      for (let p = 0; p < lily.outerTepals.length; p++) {
+        lily.outerTepals[p].rotation.x = outerOpenRot;
+        lily.outerTepals[p].position.z = outerRadialZ;
+      }
+
+      lily.stamenGroup.position.y = lily.openProgress * 0.03;
+      lily.stamenGroup.scale.setScalar(1 + lily.openProgress * 0.16);
+
+      lily.headGroup.rotation.x =
+        lily.baseRotation.x +
+        swayX +
+        lily.openProgress * 0.06 +
+        lily.bounceOffset * 0.06;
+      lily.headGroup.rotation.z =
+        lily.baseRotation.z + swayZ - lily.bounceOffset * 0.045;
+    }
+
+    // Gentle living idle sway & bloom on Forget-Me-Nots, Baby's Breath, leaves, bow & heart charm
+    this.fmnOpenProgress = THREE.MathUtils.damp(
+      this.fmnOpenProgress,
+      this.fmnOpened ? 1 : 0,
+      5.5,
+      delta
+    );
+    const fmnSpringForce = -32 * this.fmnBounceOffset - 5.4 * this.fmnBounceVelocity;
+    this.fmnBounceVelocity += fmnSpringForce * delta;
+    this.fmnBounceOffset += this.fmnBounceVelocity * delta;
+
+    const fmnBloomProg = this.reducedMotion
+      ? 1
+      : THREE.MathUtils.clamp((timeSinceBloom - 0.35) * 1.15, 0.04, 1);
+    const fmnEase = 1 - Math.pow(1 - fmnBloomProg, 3);
+    const fmnScale =
+      THREE.MathUtils.lerp(0.28, 1, fmnEase) *
+      (1 + this.fmnOpenProgress * 0.055 + this.fmnBounceOffset * 0.025);
+    this.bouquet.forgetMeNotGroup.scale.set(
+      fmnScale,
+      THREE.MathUtils.lerp(0.32, 1, fmnEase) *
+        (1 + this.fmnOpenProgress * 0.03 + this.fmnBounceOffset * 0.02),
+      fmnScale
+    );
+    this.bouquet.babysBreathGroup.scale.setScalar(
+      THREE.MathUtils.lerp(0.3, 1, fmnEase)
+    );
+
     if (!this.reducedMotion) {
+      this.bouquet.forgetMeNotGroup.rotation.z =
+        Math.sin(elapsed * 0.92 + 0.4) * 0.02 * idleScale +
+        this.fmnBounceOffset * 0.015;
+      this.bouquet.forgetMeNotGroup.rotation.x =
+        Math.cos(elapsed * 0.78) * 0.014 * idleScale;
+
+      this.bouquet.babysBreathGroup.rotation.z =
+        Math.cos(elapsed * 0.88 + 0.8) * 0.018 * idleScale;
+      this.bouquet.babysBreathGroup.rotation.x =
+        Math.sin(elapsed * 0.7) * 0.012 * idleScale;
+
       this.bouquet.leafGroup.rotation.y =
         Math.sin(elapsed * 0.72) * 0.022 * idleScale;
       this.bouquet.leafGroup.rotation.z =
         Math.cos(elapsed * 0.64) * 0.014 * idleScale;
       this.bouquet.ribbonGroup.rotation.z =
         Math.sin(elapsed * 0.95 + 0.5) * 0.015 * idleScale;
+      this.bouquet.charmGroup.rotation.z =
+        Math.sin(elapsed * 1.5 + 0.9) * 0.085 * idleScale;
+      this.bouquet.charmGroup.rotation.y =
+        Math.sin(elapsed * 0.85) * 0.16 * idleScale;
     }
 
     // 4. Interactive paper front-fold flex

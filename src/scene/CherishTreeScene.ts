@@ -1,10 +1,16 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { TreePhotoRow } from '../services/gardenApi';
 import { createProceduralTextures, ProceduralTextureSet } from './textures';
-import { buildBlueCherishTree, CherishTreeBuildResult } from './treeGeometry';
+import {
+  buildBlueCherishTree,
+  CherishTreeBuildResult,
+  MAX_TREE_PHOTOS,
+  TREE_ATLAS_BATCHES,
+  TREE_ATLAS_GRID,
+  TREE_ATLAS_SLOTS,
+} from './treeGeometry';
 
 export type TreeLightingMood = 'morning' | 'golden' | 'moonlight';
 export type TreeCameraPreset = 'full' | 'canopy' | 'charms';
@@ -92,6 +98,7 @@ const TREE_CAMERA_PRESETS: Record<
   charms: { pos: [2.25, 2.85, 3.85], target: [0.1, 2.75, 0.1] },
 };
 
+// Reusable math objects (zero GC in render loop)
 const _targetCamPos = new THREE.Vector3();
 const _targetCamLook = new THREE.Vector3();
 const _bgColorTarget = new THREE.Color();
@@ -103,6 +110,10 @@ const _fillColorTarget = new THREE.Color();
 const _islandColorTarget = new THREE.Color();
 const _pointer = new THREE.Vector2();
 const _dummy = new THREE.Object3D();
+const _charmMat = new THREE.Matrix4();
+const _charmQuat = new THREE.Quaternion();
+const _charmEuler = new THREE.Euler();
+const _charmScale = new THREE.Vector3();
 
 function detectSoftwareWebGL(): boolean {
   try {
@@ -138,19 +149,25 @@ export class CherishTreeSceneController {
   private hemiLight: THREE.HemisphereLight;
   private rimLight: THREE.DirectionalLight;
   private fillLight: THREE.PointLight;
-  private rectLeft: THREE.RectAreaLight | null = null;
-  private rectRight: THREE.RectAreaLight | null = null;
+  private sideSoftLight: THREE.DirectionalLight;
 
   private motePoints: THREE.Points;
   private moteGeo: THREE.BufferGeometry;
   private moteMat: THREE.PointsMaterial;
   private moteBasePositions: Float32Array;
 
-  private photoTextures: Map<string, THREE.Texture> = new Map();
   private boundPhotos: TreePhotoRow[] = [];
+  private slotUrls: string[] = new Array(MAX_TREE_PHOTOS).fill('');
+  private loadQueue: Array<{ index: number; url: string; gen: number }> = [];
+  private activeLoads = 0;
+  private photoGeneration = 0;
+  private lastAtlasFlush = 0;
+  private charmsNeedStaticUpdate = true;
 
   private raycaster = new THREE.Raycaster();
   private pointerDownPos = { x: 0, y: 0 };
+  private isPointerDown = false;
+  private lastHoverCheck = 0;
 
   private activeMood: TreeLightingMood = 'morning';
   private breezeEnabled = true;
@@ -188,7 +205,7 @@ export class CherishTreeSceneController {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = TREE_MOOD_CONFIGS.morning.exposure;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2)
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)
     );
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
@@ -196,6 +213,7 @@ export class CherishTreeSceneController {
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.touchAction = 'pan-y';
 
     container.appendChild(this.renderer.domElement);
 
@@ -218,7 +236,8 @@ export class CherishTreeSceneController {
     this.controls.target.set(...TREE_CAMERA_PRESETS.full.target);
     this.controls.enableDamping = !this.isSoftwareGl;
     this.controls.dampingFactor = 0.06;
-    this.controls.minDistance = 2.8;
+    this.controls.enablePan = false;
+    this.controls.minDistance = 2.6;
     this.controls.maxDistance = 13;
     this.controls.minPolarAngle = 0.25;
     this.controls.maxPolarAngle = Math.PI * 0.49;
@@ -228,7 +247,7 @@ export class CherishTreeSceneController {
       this.camTransition = null;
     });
 
-    // Studio 3-point lighting rig
+    // Lightweight 5-light studio rig (zero expensive LTC RectAreaLight shaders)
     this.keyLight = new THREE.DirectionalLight(
       TREE_MOOD_CONFIGS.morning.keyColor,
       TREE_MOOD_CONFIGS.morning.keyIntensity
@@ -239,10 +258,10 @@ export class CherishTreeSceneController {
       this.keyLight.shadow.mapSize.set(1024, 1024);
       this.keyLight.shadow.camera.near = 1;
       this.keyLight.shadow.camera.far = 22;
-      this.keyLight.shadow.camera.left = -4.5;
-      this.keyLight.shadow.camera.right = 4.5;
-      this.keyLight.shadow.camera.top = 6.5;
-      this.keyLight.shadow.camera.bottom = -2;
+      this.keyLight.shadow.camera.left = -4.2;
+      this.keyLight.shadow.camera.right = 4.2;
+      this.keyLight.shadow.camera.top = 6.2;
+      this.keyLight.shadow.camera.bottom = -1.8;
       this.keyLight.shadow.bias = -0.0005;
       this.keyLight.shadow.normalBias = 0.02;
     }
@@ -262,6 +281,10 @@ export class CherishTreeSceneController {
     this.rimLight.position.set(-4.5, 5.8, -5.2);
     this.scene.add(this.rimLight);
 
+    this.sideSoftLight = new THREE.DirectionalLight(0xeef5ff, 0.78);
+    this.sideSoftLight.position.set(4.5, 3.8, 2.5);
+    this.scene.add(this.sideSoftLight);
+
     this.fillLight = new THREE.PointLight(
       TREE_MOOD_CONFIGS.morning.fillColor,
       TREE_MOOD_CONFIGS.morning.fillIntensity,
@@ -271,26 +294,17 @@ export class CherishTreeSceneController {
     this.fillLight.position.set(-3.0, 2.8, 4.2);
     this.scene.add(this.fillLight);
 
-    if (!this.isSoftwareGl) {
-      RectAreaLightUniformsLib.init();
-      this.rectLeft = new THREE.RectAreaLight(0xd9ecff, 1.4, 3.8, 5.0);
-      this.rectLeft.position.set(-4.5, 4.2, 2.4);
-      this.rectLeft.lookAt(0, 2.8, 0);
-      this.scene.add(this.rectLeft);
-
-      this.rectRight = new THREE.RectAreaLight(0xffeaf4, 1.15, 3.4, 4.5);
-      this.rectRight.position.set(4.5, 3.9, 2.2);
-      this.rectRight.lookAt(0, 2.8, 0);
-      this.scene.add(this.rectRight);
-    }
-
-    // Textures & 3D Blue Tree
+    // Textures & Scalable Instanced 3D Blue Tree
     this.textures = createProceduralTextures(this.renderer);
     this.tree = buildBlueCherishTree(
       this.renderer,
-      this.textures.contactShadowMap
+      this.textures.contactShadowMap,
+      this.isSoftwareGl
     );
     this.scene.add(this.tree.root);
+
+    // Stamp initial 16 charm transforms immediately
+    this.updateCharmInstances(0);
 
     // Floating light motes around canopy
     const moteCount = 46;
@@ -366,106 +380,241 @@ export class CherishTreeSceneController {
   }
 
   /**
-   * Maps up to 16 published photos onto the 3D hanging Polaroids on the tree.
-   * Resizes each photo onto a compact 256x256 canvas texture to keep VRAM tiny.
+   * Scales the 3D tree seamlessly from 16 up to 1,024 hanging Polaroid memories
+   * using 4 GPU texture atlases and throttled async thumbnail streaming (7 draw calls total).
    */
   public setPhotos(photos: TreePhotoRow[]): void {
-    this.boundPhotos = photos.slice(0, this.tree.charms.length);
+    const nextPhotos = photos.slice(0, MAX_TREE_PHOTOS);
+    this.boundPhotos = nextPhotos;
 
-    this.tree.charms.forEach((charm, idx) => {
-      const photo = this.boundPhotos[idx];
+    const activeCount = this.tree.setActiveCharmCount(nextPhotos.length);
+    this.charmsNeedStaticUpdate = true;
+
+    const gen = ++this.photoGeneration;
+    this.loadQueue = [];
+
+    for (let i = 0; i < activeCount; i++) {
+      const photo = nextPhotos[i];
       if (!photo) {
-        if (charm.photoMat.map !== charm.defaultTex) {
-          charm.photoMat.map = charm.defaultTex;
-          charm.photoMat.needsUpdate = true;
+        if (this.slotUrls[i] !== '') {
+          this.slotUrls[i] = '';
+          this.tree.drawPlaceholderTile(i);
         }
-        return;
+        continue;
       }
 
-      const cached = this.photoTextures.get(photo.image_url);
-      if (cached) {
-        if (charm.photoMat.map !== cached) {
-          charm.photoMat.map = cached;
-          charm.photoMat.needsUpdate = true;
-        }
-        return;
+      if (this.slotUrls[i] === photo.image_url) {
+        // Already painted onto this atlas slot
+        continue;
       }
 
+      // Draw crisp placeholder right away while streaming real image
+      this.tree.drawPlaceholderTile(i);
+      this.slotUrls[i] = '';
+      this.loadQueue.push({ index: i, url: photo.image_url, gen });
+    }
+
+    for (let i = activeCount; i < MAX_TREE_PHOTOS; i++) {
+      this.slotUrls[i] = '';
+    }
+
+    // Stamp updated instance matrices & bounding spheres right away
+    this.updateCharmInstances(this.elapsed);
+    this.drainLoadQueue();
+  }
+
+  private drainLoadQueue(): void {
+    const maxConcurrent = this.isSoftwareGl ? 2 : 6;
+    while (
+      !this.disposed &&
+      this.activeLoads < maxConcurrent &&
+      this.loadQueue.length > 0
+    ) {
+      const task = this.loadQueue.shift();
+      if (!task || task.gen !== this.photoGeneration) continue;
+
+      this.activeLoads += 1;
       const img = new Image();
       img.crossOrigin = 'anonymous';
       img.referrerPolicy = 'no-referrer';
-      img.onload = () => {
-        if (this.disposed) return;
-        const size = 256;
-        const c = document.createElement('canvas');
-        c.width = size;
-        c.height = size;
-        const ctx = c.getContext('2d');
-        if (!ctx) return;
 
-        // Center-crop square thumbnail onto crisp canvas
-        const minSide = Math.min(img.naturalWidth, img.naturalHeight);
-        const sx = (img.naturalWidth - minSide) / 2;
-        const sy = (img.naturalHeight - minSide) / 2;
-        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-
-        const tex = new THREE.CanvasTexture(c);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = Math.min(
-          4,
-          this.renderer.capabilities.getMaxAnisotropy() || 1
-        );
-        tex.needsUpdate = true;
-
-        this.photoTextures.set(photo.image_url, tex);
-        charm.photoMat.map = tex;
-        charm.photoMat.needsUpdate = true;
+      const finish = () => {
+        this.activeLoads = Math.max(0, this.activeLoads - 1);
+        if (!this.disposed) {
+          this.drainLoadQueue();
+        }
       };
-      img.src = photo.image_url;
-    });
+
+      img.onload = () => {
+        if (!this.disposed && task.gen === this.photoGeneration) {
+          try {
+            const batchIdx = Math.floor(task.index / TREE_ATLAS_SLOTS);
+            const slot = task.index % TREE_ATLAS_SLOTS;
+            const batch = this.tree.getAtlasBatch(batchIdx);
+            const col = slot % TREE_ATLAS_GRID;
+            const row = Math.floor(slot / TREE_ATLAS_GRID);
+            const ts = batch.tileSize;
+
+            const minSide = Math.min(
+              img.naturalWidth || ts,
+              img.naturalHeight || ts
+            );
+            const sx = ((img.naturalWidth || ts) - minSide) / 2;
+            const sy = ((img.naturalHeight || ts) - minSide) / 2;
+
+            batch.ctx.drawImage(
+              img,
+              sx,
+              sy,
+              minSide,
+              minSide,
+              col * ts,
+              row * ts,
+              ts,
+              ts
+            );
+            batch.dirty = true;
+            this.slotUrls[task.index] = task.url;
+          } catch {
+            // Keep placeholder tile cleanly if external host rejects CORS canvas draw
+          }
+        }
+        finish();
+      };
+
+      img.onerror = finish;
+      img.src = task.url;
+    }
+  }
+
+  private flushDirtyAtlases(now: number): void {
+    if (now - this.lastAtlasFlush < 180 && this.loadQueue.length > 0) return;
+    let flushed = false;
+    for (let b = 0; b < TREE_ATLAS_BATCHES; b++) {
+      const meshes = this.tree.getActiveAtlasMeshes();
+      // Only flush allocated active batches
+      if (b < meshes.length) {
+        const batch = this.tree.getAtlasBatch(b);
+        if (batch.dirty) {
+          batch.texture.needsUpdate = true;
+          batch.dirty = false;
+          flushed = true;
+        }
+      }
+    }
+    if (flushed) {
+      this.lastAtlasFlush = now;
+    }
+  }
+
+  private updateCharmInstances(elapsed: number): void {
+    const activeCount = this.tree.getActiveCharmCount();
+    const baseScale = this.tree.getCharmScale();
+    const swayAmp = this.reducedMotion ? 0 : this.breezeEnabled ? 1 : 0.14;
+    const placements = this.tree.charmPlacements;
+    const atlasMeshes = this.tree.getActiveAtlasMeshes();
+
+    for (let i = 0; i < activeCount; i++) {
+      const p = placements[i];
+      const rx =
+        p.baseRotX + Math.cos(elapsed * 1.1 + p.phase) * 0.042 * swayAmp;
+      const rz =
+        p.baseRotZ + Math.sin(elapsed * 1.35 + p.phase) * 0.055 * swayAmp;
+
+      _charmEuler.set(rx, p.baseRotY, rz, 'YXZ');
+      _charmQuat.setFromEuler(_charmEuler);
+      _charmScale.setScalar(baseScale * p.jitterScale);
+      _charmMat.compose(p.anchor, _charmQuat, _charmScale);
+
+      this.tree.cordInstMesh.setMatrixAt(i, _charmMat);
+      this.tree.gemInstMesh.setMatrixAt(i, _charmMat);
+      this.tree.frameInstMesh.setMatrixAt(i, _charmMat);
+
+      const batchIdx = Math.floor(i / TREE_ATLAS_SLOTS);
+      const slot = i % TREE_ATLAS_SLOTS;
+      const atlasMesh = atlasMeshes[batchIdx];
+      if (atlasMesh) {
+        atlasMesh.setMatrixAt(slot, _charmMat);
+      }
+    }
+
+    this.tree.cordInstMesh.instanceMatrix.needsUpdate = true;
+    this.tree.gemInstMesh.instanceMatrix.needsUpdate = true;
+    this.tree.frameInstMesh.instanceMatrix.needsUpdate = true;
+    for (let b = 0; b < atlasMeshes.length; b++) {
+      atlasMeshes[b].instanceMatrix.needsUpdate = true;
+    }
+
+    if (this.charmsNeedStaticUpdate) {
+      this.tree.frameInstMesh.computeBoundingSphere();
+      for (let b = 0; b < atlasMeshes.length; b++) {
+        atlasMeshes[b].computeBoundingSphere();
+      }
+      this.charmsNeedStaticUpdate = false;
+    }
+  }
+
+  private pickCharmAtPointer(clientX: number, clientY: number): number | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    _pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    _pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(_pointer, this.camera);
+
+    const targets: THREE.Object3D[] = [
+      ...this.tree.getActiveAtlasMeshes(),
+      this.tree.frameInstMesh,
+    ];
+    const hits = this.raycaster.intersectObjects(targets, false);
+    if (hits.length === 0) return null;
+
+    const hit = hits[0];
+    if (typeof hit.instanceId !== 'number') return null;
+
+    const batchIdx = hit.object.userData.atlasBatchIndex;
+    if (typeof batchIdx === 'number') {
+      return batchIdx * TREE_ATLAS_SLOTS + hit.instanceId;
+    }
+    return hit.instanceId;
   }
 
   private onPointerDown = (e: PointerEvent) => {
+    this.isPointerDown = true;
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
   };
 
   private onPointerMove = (e: PointerEvent) => {
-    if (this.isSoftwareGl) return;
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    _pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    _pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-    this.raycaster.setFromCamera(_pointer, this.camera);
-    const hits = this.raycaster.intersectObjects(this.tree.charmMeshes, false);
-    this.renderer.domElement.style.cursor = hits.length > 0 ? 'pointer' : 'grab';
+    if (this.isPointerDown || this.isSoftwareGl) return;
+    const now = performance.now();
+    if (now - this.lastHoverCheck < 95) return;
+    this.lastHoverCheck = now;
+
+    const idx = this.pickCharmAtPointer(e.clientX, e.clientY);
+    this.renderer.domElement.style.cursor = idx !== null ? 'pointer' : 'grab';
   };
 
   private onPointerUp = (e: PointerEvent) => {
+    this.isPointerDown = false;
     const dx = e.clientX - this.pointerDownPos.x;
     const dy = e.clientY - this.pointerDownPos.y;
     if (dx * dx + dy * dy > 36) return;
 
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    _pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    _pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-    this.raycaster.setFromCamera(_pointer, this.camera);
-
-    const hits = this.raycaster.intersectObjects(this.tree.charmMeshes, false);
-    if (hits.length > 0) {
-      const idx = hits[0].object.userData.charmIndex;
-      if (typeof idx === 'number') {
-        const matched = this.boundPhotos[idx] ?? null;
-        this.callbacks.onPhotoSelect?.(matched, idx);
-      }
+    const idx = this.pickCharmAtPointer(e.clientX, e.clientY);
+    if (idx !== null) {
+      const matched = this.boundPhotos[idx] ?? null;
+      this.callbacks.onPhotoSelect?.(matched, idx);
     }
   };
 
   private onContextLost = (e: Event) => {
     e.preventDefault();
+    cancelAnimationFrame(this.frameId);
+    window.clearTimeout(this.frameId);
     this.callbacks.onContextLost?.();
   };
 
   private onContextRestored = () => {
     this.callbacks.onContextRestored?.();
+    this.startLoop();
   };
 
   private handleResize(): void {
@@ -475,6 +624,9 @@ export class CherishTreeSceneController {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)
+    );
   }
 
   private afterDraw(cb: () => void): void {
@@ -508,7 +660,10 @@ export class CherishTreeSceneController {
     this.lastTime = now;
     this.elapsed += dt;
 
-    // Smooth lighting mood transition
+    // 1. Flush any newly decoded photo atlas tiles (throttled for 60fps streaming)
+    this.flushDirtyAtlases(now);
+
+    // 2. Smooth lighting mood transition
     const cfg = TREE_MOOD_CONFIGS[this.activeMood];
     _bgColorTarget.setHex(cfg.bg);
     _keyColorTarget.setHex(cfg.keyColor);
@@ -574,7 +729,7 @@ export class CherishTreeSceneController {
       dt
     );
 
-    // Smooth bloom reveal
+    // 3. Smooth bloom reveal
     if (this.bloomProgress < 1) {
       this.bloomProgress = Math.min(1, this.bloomProgress + dt * 0.9);
       const ease = 1 - Math.pow(1 - this.bloomProgress, 3);
@@ -582,7 +737,7 @@ export class CherishTreeSceneController {
       this.tree.canopyGroup.scale.set(s, 0.8 + ease * 0.2, s);
     }
 
-    // Breeze sway on canopy, hanging memory charms, falling petals, and motes
+    // 4. Breeze sway on canopy, instanced memory Polaroids (up to 1,024), falling petals, and motes
     if (!this.reducedMotion) {
       const swayAmp = this.breezeEnabled ? 1 : 0.15;
       this.tree.canopyGroup.rotation.z =
@@ -590,12 +745,8 @@ export class CherishTreeSceneController {
       this.tree.canopyGroup.rotation.x =
         Math.cos(this.elapsed * 0.65) * 0.01 * swayAmp;
 
-      for (let i = 0; i < this.tree.charms.length; i++) {
-        const ch = this.tree.charms[i];
-        ch.pivot.rotation.z =
-          ch.baseRotZ + Math.sin(this.elapsed * 1.35 + ch.phase) * 0.055 * swayAmp;
-        ch.pivot.rotation.x =
-          ch.baseRotX + Math.cos(this.elapsed * 1.1 + ch.phase) * 0.04 * swayAmp;
+      if (this.breezeEnabled || this.charmsNeedStaticUpdate) {
+        this.updateCharmInstances(this.elapsed);
       }
 
       const petals = this.tree.fallingPetals;
@@ -634,9 +785,11 @@ export class CherishTreeSceneController {
         );
       }
       moteAttr.needsUpdate = true;
+    } else if (this.charmsNeedStaticUpdate) {
+      this.updateCharmInstances(0);
     }
 
-    // Smooth camera preset damping
+    // 5. Smooth camera preset damping
     if (this.camTransition) {
       this.camera.position.x = THREE.MathUtils.damp(
         this.camera.position.x,
@@ -704,6 +857,8 @@ export class CherishTreeSceneController {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.photoGeneration += 1;
+    this.loadQueue = [];
 
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
@@ -722,8 +877,6 @@ export class CherishTreeSceneController {
     this.moteGeo.dispose();
     this.moteMat.dispose();
     this.envMap.dispose();
-    this.photoTextures.forEach((t) => t.dispose());
-    this.photoTextures.clear();
 
     this.renderer.dispose();
     if (dom.parentElement === this.container) {
