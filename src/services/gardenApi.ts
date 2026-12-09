@@ -307,6 +307,47 @@ export async function fetchFeaturedTreePhotos(
 }
 
 /**
+ * Progressively fetches up to `maxLimit` (default 1,024) published photos for
+ * the instanced 3D Cherish Tree canopy in fast chunks without blocking UI.
+ */
+export async function fetchTreePhotosForCanopy(
+  maxLimit = 1024,
+  onProgress?: (accumulated: TreePhotoRow[]) => void,
+  signal?: { aborted: boolean }
+): Promise<TreePhotoRow[]> {
+  const CHUNK_SIZE = 256;
+  const accumulated: TreePhotoRow[] = [];
+  let offset = 0;
+
+  while (accumulated.length < maxLimit) {
+    if (signal?.aborted) break;
+    const batchSize = Math.min(CHUNK_SIZE, maxLimit - accumulated.length);
+    const { data, error } = await supabase
+      .from('cherish_tree_photos')
+      .select(
+        'id, title, caption, section_name, image_url, storage_path, taken_date, is_published, created_at'
+      )
+      .eq('is_published', true)
+      .order('taken_date', { ascending: false, nullsFirst: false })
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(offset, offset + batchSize - 1);
+
+    if (error) throw error;
+    const rows = (data as TreePhotoRow[]) ?? [];
+    if (rows.length === 0) break;
+
+    accumulated.push(...rows);
+    onProgress?.([...accumulated]);
+
+    if (rows.length < batchSize) break;
+    offset += rows.length;
+  }
+
+  return accumulated;
+}
+
+/**
  * Paginated fetch for a single folded section (or search query across sections).
  */
 export async function fetchTreePhotosBySection(params: {
