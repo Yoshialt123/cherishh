@@ -27,9 +27,9 @@ import {
   TreeLightingMood,
 } from '../scene/CherishTreeScene';
 import {
-  fetchFeaturedTreePhotos,
   fetchPublishedTreeSections,
   fetchTreePhotosBySection,
+  fetchTreePhotosForCanopy,
   formatCalendarDate,
   isTreeSchemaMissingError,
   supabase,
@@ -100,10 +100,12 @@ export const CherishTreePage: React.FC<CherishTreePageProps> = ({
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [contextLost, setContextLost] = useState(false);
 
-  // Scalable Folded Sections & Photos state
+  // Scalable Folded Sections & 3D Canopy Photos state (up to 1,024 hanging memories)
   const [sections, setSections] = useState<TreeSectionSummary[]>([]);
   const [totalCount, setTotalCount] = useState(0);
-  const [featuredPhotos, setFeaturedPhotos] = useState<TreePhotoRow[]>([]);
+  const [canopyPhotos, setCanopyPhotos] = useState<TreePhotoRow[]>([]);
+  const canopyPhotosRef = useRef<TreePhotoRow[]>([]);
+  const canopyAbortRef = useRef<{ aborted: boolean } | null>(null);
   const [loadingSections, setLoadingSections] = useState(true);
   const [schemaMissing, setSchemaMissing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -134,9 +136,18 @@ export const CherishTreePage: React.FC<CherishTreePageProps> = ({
     if (!mount) return;
 
     const controller = new CherishTreeSceneController(mount, {
-      onPhotoSelect: (photo) => {
+      onPhotoSelect: (photo, charmIndex) => {
         if (photo) {
-          setLightboxState({ items: [photo], index: 0 });
+          const allTreePhotos = canopyPhotosRef.current;
+          if (allTreePhotos.length > 0) {
+            const safeIndex = Math.min(
+              Math.max(0, charmIndex),
+              allTreePhotos.length - 1
+            );
+            setLightboxState({ items: allTreePhotos, index: safeIndex });
+          } else {
+            setLightboxState({ items: [photo], index: 0 });
+          }
         } else {
           notifyRef.current(
             'A memory charm awaits — upload photos in Garden Admin ♡'
@@ -150,6 +161,9 @@ export const CherishTreePage: React.FC<CherishTreePageProps> = ({
     controllerRef.current = controller;
 
     return () => {
+      if (canopyAbortRef.current) {
+        canopyAbortRef.current.aborted = true;
+      }
       controller.dispose();
       controllerRef.current = null;
     };
@@ -178,10 +192,11 @@ export const CherishTreePage: React.FC<CherishTreePageProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Bind featured photos onto the 3D tree hanging charms
+  // Bind up to 1,024 photos progressively onto the 3D tree hanging Polaroids
   useEffect(() => {
-    controllerRef.current?.setPhotos(featuredPhotos);
-  }, [featuredPhotos]);
+    canopyPhotosRef.current = canopyPhotos;
+    controllerRef.current?.setPhotos(canopyPhotos);
+  }, [canopyPhotos]);
 
   const loadSectionPage = useCallback(
     async (sectionName: string, reset: boolean) => {
@@ -263,15 +278,18 @@ export const CherishTreePage: React.FC<CherishTreePageProps> = ({
     setSchemaMissing(false);
     setLoadError(null);
 
+    if (canopyAbortRef.current) {
+      canopyAbortRef.current.aborted = true;
+    }
+    const abortToken = { aborted: false };
+    canopyAbortRef.current = abortToken;
+
     try {
-      const [summary, featured] = await Promise.all([
-        fetchPublishedTreeSections(),
-        fetchFeaturedTreePhotos(16),
-      ]);
+      const summary = await fetchPublishedTreeSections();
+      if (abortToken.aborted) return;
 
       setSections(summary.sections);
       setTotalCount(summary.totalCount);
-      setFeaturedPhotos(featured);
 
       // Keep all sections folded by default for 500–1k+ scalability,
       // except auto-expand the first section when total photos <= 36 for instant preview.
@@ -293,6 +311,25 @@ export const CherishTreePage: React.FC<CherishTreePageProps> = ({
       if (summary.sections.length > 0 && summary.totalCount <= 36) {
         loadSectionPage(summary.sections[0].sectionName, true);
       }
+
+      // Stream up to 1,024 photos progressively onto the 3D tree canopy
+      fetchTreePhotosForCanopy(
+        1024,
+        (batch) => {
+          if (!abortToken.aborted) {
+            setCanopyPhotos(batch);
+          }
+        },
+        abortToken
+      )
+        .then((finalList) => {
+          if (!abortToken.aborted) {
+            setCanopyPhotos(finalList);
+          }
+        })
+        .catch(() => {
+          // Keep any already streamed tree photos intact
+        });
     } catch (err) {
       if (isTreeSchemaMissingError(err)) {
         setSchemaMissing(true);
@@ -691,6 +728,9 @@ export const CherishTreePage: React.FC<CherishTreePageProps> = ({
               {totalCount} {totalCount === 1 ? 'photo' : 'photos'} organized into{' '}
               {sections.length} folded{' '}
               {sections.length === 1 ? 'section' : 'sections'}
+              {canopyPhotos.length > 0
+                ? ` · ${canopyPhotos.length} hanging on the 3D tree`
+                : ''}
             </p>
           </div>
 
@@ -1162,7 +1202,7 @@ const PhotoGridTile: React.FC<PhotoGridTileProps> = ({
     <button
       type="button"
       onClick={onClick}
-      className="group overflow-hidden rounded-xl border border-[#e3ecf8] bg-[#f8fbff] text-left transition-all duration-200 hover:-translate-y-1 hover:border-[#bdd3f2] hover:shadow-md focus-visible:outline-2 focus-visible:outline-[#3b73c9]"
+      className="group overflow-hidden rounded-xl border border-[#e3ecf8] bg-[#f8fbff] text-left transition-all duration-200 hover:-translate-y-1 hover:border-[#bdd3f2] hover:shadow-md focus-visible:outline-2 focus-visible:outline-[#3b73c9] [content-visibility:auto] [contain-intrinsic-size:220px]"
     >
       <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#eaf2fe]">
         {broken ? (
