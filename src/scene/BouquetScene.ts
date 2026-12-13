@@ -319,15 +319,15 @@ export class BouquetSceneController {
     shadowPlane.position.y = 0.005;
     this.scene.add(shadowPlane);
 
-    // 7. Floating Light Motes
-    const moteCount = 36;
+    // 7. Gentle Winter Snowflakes around Bouquet
+    const moteCount = 54;
     const motePositions = new Float32Array(moteCount * 3);
     this.moteBasePositions = new Float32Array(moteCount * 3);
     for (let i = 0; i < moteCount; i++) {
-      const radius = 0.8 + Math.random() * 2.4;
+      const radius = 0.75 + Math.random() * 2.55;
       const angle = Math.random() * Math.PI * 2;
       const x = Math.cos(angle) * radius;
-      const y = 0.9 + Math.random() * 4.0;
+      const y = 0.7 + Math.random() * 4.4;
       const z = Math.sin(angle) * radius;
       motePositions[i * 3] = x;
       motePositions[i * 3 + 1] = y;
@@ -342,12 +342,13 @@ export class BouquetSceneController {
       new THREE.BufferAttribute(motePositions, 3)
     );
     this.moteMat = new THREE.PointsMaterial({
-      map: this.textures.glowSpriteMap,
+      map: this.textures.snowflakeSpriteMap,
+      color: 0xe6f2ff,
       size: 0.16,
       transparent: true,
-      opacity: initialMood.moteOpacity,
+      opacity: Math.min(0.9, initialMood.moteOpacity + 0.18),
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
     });
     this.motePoints = new THREE.Points(this.moteGeo, this.moteMat);
     this.scene.add(this.motePoints);
@@ -938,18 +939,22 @@ export class BouquetSceneController {
     this.bouquet.frontRightFold.rotation.y = this.paperFoldProgress * 0.14;
     this.bouquet.frontRightFold.rotation.x = this.paperFoldProgress * 0.06;
 
-    // 5. Gentle drifting light motes
+    // 5. Gentle falling winter snowflakes
     if (!this.reducedMotion) {
       const posAttr = this.moteGeo.attributes.position as THREE.BufferAttribute;
+      const span = 4.6;
       for (let i = 0; i < posAttr.count; i++) {
         const bx = this.moteBasePositions[i * 3];
         const by = this.moteBasePositions[i * 3 + 1];
         const bz = this.moteBasePositions[i * 3 + 2];
+        const fallSpeed = 0.24 + (i % 5) * 0.045;
+        const wrappedY =
+          5.1 - ((((5.1 - by) + elapsed * fallSpeed) % span + span) % span);
         posAttr.setXYZ(
           i,
-          bx + Math.sin(elapsed * 0.45 + i * 1.3) * 0.18,
-          by + Math.sin(elapsed * 0.35 + i * 0.7) * 0.22,
-          bz + Math.cos(elapsed * 0.4 + i * 1.1) * 0.18
+          bx + Math.sin(elapsed * 0.65 + i * 1.3) * 0.22,
+          wrappedY,
+          bz + Math.cos(elapsed * 0.55 + i * 1.1) * 0.2
         );
       }
       posAttr.needsUpdate = true;

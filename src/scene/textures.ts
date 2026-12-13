@@ -17,6 +17,7 @@ export interface ProceduralTextureSet {
   ribbonMap: THREE.CanvasTexture;
   contactShadowMap: THREE.CanvasTexture;
   glowSpriteMap: THREE.CanvasTexture;
+  snowflakeSpriteMap: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -598,6 +599,44 @@ function createGlowSprite(): THREE.CanvasTexture {
   return finalizeColorTexture(canvas, 1);
 }
 
+function createSnowflakeSprite(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = createCanvas(size, size);
+  const ctx = canvas.getContext('2d')!;
+  const half = size / 2;
+
+  ctx.clearRect(0, 0, size, size);
+
+  const glow = ctx.createRadialGradient(half, half, 2, half, half, half);
+  glow.addColorStop(0.0, 'rgba(255, 255, 255, 0.95)');
+  glow.addColorStop(0.35, 'rgba(220, 238, 255, 0.45)');
+  glow.addColorStop(1.0, 'rgba(220, 238, 255, 0.0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.save();
+  ctx.translate(half, half);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
+  ctx.lineWidth = 4.2;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 6; i++) {
+    ctx.save();
+    ctx.rotate((i * Math.PI) / 3);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, -40);
+    ctx.moveTo(0, -20);
+    ctx.lineTo(-10, -30);
+    ctx.moveTo(0, -20);
+    ctx.lineTo(10, -30);
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+
+  return finalizeColorTexture(canvas, 1);
+}
+
 export function createProceduralTextures(
   renderer: THREE.WebGLRenderer
 ): ProceduralTextureSet {
@@ -620,6 +659,7 @@ export function createProceduralTextures(
   const ribbonMap = createRibbonAlbedo(anisotropy);
   const contactShadowMap = createContactShadow();
   const glowSpriteMap = createGlowSprite();
+  const snowflakeSpriteMap = createSnowflakeSprite();
 
   return {
     petalMaps,
@@ -636,6 +676,7 @@ export function createProceduralTextures(
     ribbonMap,
     contactShadowMap,
     glowSpriteMap,
+    snowflakeSpriteMap,
     dispose: () => {
       Object.values(petalMaps).forEach((t) => t.dispose());
       petalBumpMap.dispose();
@@ -651,6 +692,7 @@ export function createProceduralTextures(
       ribbonMap.dispose();
       contactShadowMap.dispose();
       glowSpriteMap.dispose();
+      snowflakeSpriteMap.dispose();
     },
   };
 }

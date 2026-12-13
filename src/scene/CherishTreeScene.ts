@@ -306,16 +306,16 @@ export class CherishTreeSceneController {
     // Stamp initial 16 charm transforms immediately
     this.updateCharmInstances(0);
 
-    // Floating light motes around canopy
-    const moteCount = 46;
+    // Gentle falling snow crystals around Cherish Tree canopy
+    const moteCount = 68;
     this.moteGeo = new THREE.BufferGeometry();
     this.moteBasePositions = new Float32Array(moteCount * 3);
     const motePositions = new Float32Array(moteCount * 3);
     for (let i = 0; i < moteCount; i++) {
       const ang = (i / moteCount) * Math.PI * 2;
-      const rad = 1.6 + (i % 5) * 0.55;
+      const rad = 1.45 + (i % 6) * 0.52;
       const px = Math.cos(ang) * rad;
-      const py = 1.2 + ((i * 19) % 36) / 10;
+      const py = 0.8 + ((i * 23) % 44) / 10;
       const pz = Math.sin(ang) * rad;
       this.moteBasePositions[i * 3] = px;
       this.moteBasePositions[i * 3 + 1] = py;
@@ -329,12 +329,13 @@ export class CherishTreeSceneController {
       new THREE.BufferAttribute(motePositions, 3)
     );
     this.moteMat = new THREE.PointsMaterial({
-      map: this.textures.glowSpriteMap,
-      size: 0.24,
+      map: this.textures.snowflakeSpriteMap,
+      color: 0xeaf4ff,
+      size: 0.22,
       transparent: true,
-      opacity: TREE_MOOD_CONFIGS.morning.moteOpacity,
+      opacity: Math.min(0.9, TREE_MOOD_CONFIGS.morning.moteOpacity + 0.18),
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
     });
     this.motePoints = new THREE.Points(this.moteGeo, this.moteMat);
     this.scene.add(this.motePoints);
@@ -773,15 +774,19 @@ export class CherishTreeSceneController {
       const moteAttr = this.moteGeo.getAttribute(
         'position'
       ) as THREE.BufferAttribute;
+      const snowSpan = 4.6;
       for (let i = 0; i < moteAttr.count; i++) {
         const bx = this.moteBasePositions[i * 3];
         const by = this.moteBasePositions[i * 3 + 1];
         const bz = this.moteBasePositions[i * 3 + 2];
+        const fallSpeed = 0.26 + (i % 5) * 0.05;
+        const wrappedY =
+          5.3 - ((((5.3 - by) + this.elapsed * fallSpeed) % snowSpan + snowSpan) % snowSpan);
         moteAttr.setXYZ(
           i,
-          bx + Math.sin(this.elapsed * 0.6 + i) * 0.18,
-          by + Math.sin(this.elapsed * 0.9 + i * 1.3) * 0.22,
-          bz + Math.cos(this.elapsed * 0.55 + i) * 0.18
+          bx + Math.sin(this.elapsed * 0.72 + i) * 0.22,
+          wrappedY,
+          bz + Math.cos(this.elapsed * 0.6 + i) * 0.22
         );
       }
       moteAttr.needsUpdate = true;
