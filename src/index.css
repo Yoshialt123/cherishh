@@ -77,11 +77,47 @@
   animation: gentle-float 5.5s ease-in-out infinite;
 }
 
+@keyframes snowfall-fall {
+  0% {
+    transform: translate3d(0, -4vh, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(var(--snow-drift, 18px), 52vh, 0) rotate(140deg);
+  }
+  100% {
+    transform: translate3d(calc(var(--snow-drift, 18px) * -0.45), 108vh, 0) rotate(280deg);
+  }
+}
+
+.snowflake-item {
+  animation-name: snowfall-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+@keyframes star-twinkle {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+
+.star-twinkle {
+  animation: star-twinkle 3.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .decor-float,
+  .snowflake-item,
+  .star-twinkle,
   .envelope-flap,
   .envelope-letter {
     animation: none !important;
     transition-duration: 0.01ms !important;
   }
 }
+

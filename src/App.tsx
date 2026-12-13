@@ -4,6 +4,7 @@ import { EnvelopeIntro } from './components/EnvelopeIntro';
 import { BouquetViewport } from './components/BouquetViewport';
 import { DailyWordCard } from './components/DailyWordCard';
 import { SideMenu } from './components/SideMenu';
+import { SnowfallOverlay } from './components/SnowfallOverlay';
 import { LittleNotesPage } from './components/LittleNotesPage';
 import { DailyWordsBoard } from './components/DailyWordsBoard';
 import { CherishTreePage } from './components/CherishTreePage';
@@ -205,7 +206,7 @@ export default function App() {
     setIsOpening(true);
     setInteractionContext({
       kind: 'envelope-open',
-      title: 'For Cherish Envelope',
+      title: 'For Cherish Christmas Envelope',
     });
 
     if (!musicPlaying && songEngineRef.current) {
@@ -341,34 +342,38 @@ export default function App() {
         <AdminConsole onNavigate={navigate} onNotify={showToast} />
       )}
 
+      <SnowfallOverlay
+        density={route === '/' && !hasOpened ? 'festive' : 'gentle'}
+      />
+
       {route === '/' && (
         <>
-          {/* Subtle floating botanical accents */}
+          {/* Subtle floating winter & holiday accents */}
           {!hasOpened && (
             <div
               aria-hidden="true"
               className="pointer-events-none fixed inset-0 z-0"
             >
-              <span className="decor-float absolute left-[8%] top-[12%] text-2xl text-[#5a91db]/50">
-                ♡
+              <span className="star-twinkle absolute left-[8%] top-[12%] text-2xl text-[#6095df]/60">
+                ❄
               </span>
               <span
-                className="decor-float absolute right-[10%] top-[20%] text-2xl text-[#6da1e6]/55"
+                className="star-twinkle absolute right-[10%] top-[20%] text-xl text-[#d4a548]/70"
                 style={{ animationDelay: '1s' }}
               >
-                ✿
+                ✦
               </span>
               <span
-                className="decor-float absolute bottom-[14%] left-[12%] text-xl text-[#80ace8]/55"
+                className="decor-float absolute bottom-[14%] left-[12%] text-xl text-[#c24b5b]/45"
                 style={{ animationDelay: '2s' }}
               >
-                ୨୧
+                ♡
               </span>
               <span
-                className="decor-float absolute bottom-[12%] right-[12%] text-2xl text-[#5a91db]/50"
+                className="star-twinkle absolute bottom-[12%] right-[12%] text-2xl text-[#5a91db]/60"
                 style={{ animationDelay: '1.5s' }}
               >
-                ♡
+                ❅
               </span>
             </div>
           )}
