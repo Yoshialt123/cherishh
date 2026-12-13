@@ -237,14 +237,14 @@ export const BouquetViewport: React.FC<BouquetViewportProps> = ({
             isDark ? 'text-[#eef5ff]' : 'text-[#254d85]'
           }`}
         >
-          For Cherish ♡
+          For Cherish ❄
         </h2>
         <p
           className={`mt-1 text-xs tracking-wide transition-colors duration-300 sm:text-sm ${
             isDark ? 'text-[#b7ccee]' : 'text-[#5b6f8c]'
           }`}
         >
-          It&apos;s not great but i hope you&apos;ll love it
+          A winter blue bouquet for Christmas ♡
         </p>
       </header>
 

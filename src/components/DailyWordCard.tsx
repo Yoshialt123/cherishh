@@ -72,9 +72,9 @@ export const DailyWordCard: React.FC<DailyWordCardProps> = ({
         >
           <span
             aria-hidden="true"
-            className="absolute -top-3 left-1/2 -translate-x-1/2 bg-[#fffefe] px-3 text-base text-[#3b73c9]"
+            className="absolute -top-3 left-1/2 -translate-x-1/2 bg-[#fffefe] px-3 text-base text-[#b93c4d]"
           >
-            ♡
+            ❄
           </span>
 
           <p className="mb-2 text-[11px] font-semibold tracking-[0.18em] text-[#5c84bc]">
@@ -216,7 +216,7 @@ export const DailyWordCard: React.FC<DailyWordCardProps> = ({
       </div>
 
       <footer className="mt-6 text-xs tracking-wide text-[#6d809c]">
-        Happy Valentine&apos;s Day Myloveydovey♡
+        Merry Christmas, Myloveydovey ❄♡
       </footer>
 
       {/* Quick Reader Modal for Daily Notes clicked on index.html */}

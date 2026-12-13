@@ -66,11 +66,11 @@ export const SideMenu: React.FC<SideMenuProps> = ({
         </button>
 
         <h3 className="font-display mb-2.5 text-3xl font-normal text-[#254d85]">
-          A little menu
+          Winter menu ❄
         </h3>
 
         <p className="mb-6 text-xs leading-relaxed text-[#627591]">
-          There are more little things being prepared for this garden.
+          Little Christmas keepsakes and notes tucked inside this snowy garden.
         </p>
 
         <div className="divide-y divide-[#eaf0f9] border-t border-b border-[#eaf0f9]">
@@ -145,15 +145,15 @@ export const SideMenu: React.FC<SideMenuProps> = ({
                 : 'text-[#2e4970]'
             }`}
           >
-            <span className="mt-0.5 text-base text-[#3b73c9]" aria-hidden="true">
-              ❀
+            <span className="mt-0.5 text-base text-[#3e7558]" aria-hidden="true">
+              ❄
             </span>
             <span>
               <strong className="block text-sm font-semibold">
                 The Cherish Tree
               </strong>
               <small className="mt-0.5 block text-xs text-[#687b96]">
-                A blooming blue tree of shared memories
+                A snowy blue memory tree lit with fairy garlands
               </small>
             </span>
           </button>
